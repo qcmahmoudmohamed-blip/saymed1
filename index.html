@@ -6570,7 +6570,8 @@ function renderPL(f, label){
           <tbody>
             ${Object.entries(f.opexLines).map(([k,v])=>row(k,v,true,false)).join('')}
             ${row('إجمالي المصاريف التشغيلية',f.totalOpex,false,true,'var(--c-danger)',true)}
-            ${f.periodDep>0?row('استهلاك الأصول الثابتة'+(f.periodDepShot>0?' (منه بالحقنة: '+fmt(Math.round(f.periodDepShot))+')':''),f.periodDep,true,false,'var(--c-danger)'):''}
+            ${(f.periodDep-(f.periodDepSetup||0))>0?row('استهلاك الأصول الثابتة'+(f.periodDepShot>0?' (منه بالحقنة: '+fmt(Math.round(f.periodDepShot))+')':''),f.periodDep-(f.periodDepSetup||0),true,false,'var(--c-danger)'):''}
+            ${f.periodDepSetup>0?row('إهلاك التأسيس (كابلات كهرباء وتجهيزات)',f.periodDepSetup,true,false,'var(--c-danger)'):''}
             ${f.periodInterest>0?row('فوائد القروض',f.periodInterest,true,false,'var(--c-danger)'):''}
             ${(f.periodDep>0||f.periodInterest>0)?row('إجمالي المصاريف والاستهلاكات',f.totalOpex+f.periodDep+f.periodInterest,false,true,'var(--c-danger)',true):''}
           </tbody>
@@ -8981,6 +8982,8 @@ function v24OwnerDetail(k){
 
 // ---------- زكاة: بند لوحدها (خارج التكاليف وخارج حسابات الملاك) + الكهرباء بتتسحب تلقائيًا من الخزينة ----------
 (function(){ if(!TREASURY_CATEGORIES.out.includes('زكاة')) TREASURY_CATEGORIES.out.push('زكاة'); })();
+// ---------- تأسيس: بند لوحده في خزينة الحقن (مصروفات التأسيس — خارج التكاليف التشغيلية وخارج حسابات الملاك) ----------
+(function(){ if(!TREASURY_CATEGORIES.out.includes('تأسيس')) TREASURY_CATEGORIES.out.push('تأسيس'); })();
 const V24_ELEC_CAT='كهرباء ومياه وغاز';
 function v24ElecSums(){
   const s={};
@@ -9124,6 +9127,42 @@ function v24CostResetOv(){
     f.finIn=Object.values(finInRows).reduce((a,b)=>a+b,0); f.finOut=Object.values(finOutRows).reduce((a,b)=>a+b,0);
     f.estAdj=estimated-actualEst; // تقدير الإيجار/الرواتب/الكهرباء ناقص الفعلي من الخزينة
     f.totalCashMove=f.netCashFlow+f.finIn-f.finOut+f.estAdj;
+    return f;
+  };
+})();
+
+// ---------- تأسيس: بيتسجل كأصل (كابلات كهرباء وتجهيزات) ويتهلك بالقسط الثابت على مدة العقد (افتراضي 36 شهر) ----------
+// كل حركة خزينة "تأسيس" (خارج) = أصل مستقل بيبدأ إهلاكه من شهر الحركة. محسوب لحظيًا من الخزينة، فأي تعديل أو حذف للحركة بيتعدل في القوائم تلقائيًا.
+// لتغيير المدة: v24SetCfg('setupDepMonths', عدد الشهور)
+(function(){
+  const life=()=>Math.max(1,Number(v24Cfg('setupDepMonths',36))||36);
+  const kOf=(y,mi)=>Number(y)*12+mi;
+  function setupAssets(year,months){
+    const L=life(); const ids=(months||[]).map(m=>MONTHS_AR.indexOf(m)).filter(i=>i>=0);
+    if(!ids.length) return {list:[],depPeriod:0};
+    const endK=kOf(year,Math.max(...ids)); let depPeriod=0; const list=[];
+    (treasury||[]).forEach(t=>{
+      if(t.type!=='out'||t.category!=='تأسيس'||!t.date) return;
+      const amt=Number(t.amount)||0; if(!amt) return;
+      const sK=kOf(t.date.slice(0,4), Number(t.date.slice(5,7))-1);
+      if(sK>endK) return; // لسه ماتصرفش في نهاية الفترة دي
+      const monthly=amt/L;
+      ids.forEach(i=>{ const k=kOf(year,i); if(k>=sK&&k<sK+L) depPeriod+=monthly; });
+      const elapsed=Math.min(L,endK-sK+1);
+      list.push({name:'تأسيس'+(t.desc?' — '+t.desc:''), category:'تأسيس وتجهيزات (إهلاك '+L+' شهر)', cost:amt, accumulated:monthly*elapsed, setupAsset:true});
+    });
+    return {list,depPeriod};
+  }
+  const _cf2=calcFinancials;
+  calcFinancials=function(){
+    const f=_cf2.apply(this,arguments); const {year,months}=f;
+    const r=setupAssets(year,months);
+    f.periodDepSetup=r.depPeriod;
+    f.periodDep+=r.depPeriod;
+    f.netProfit-=r.depPeriod; f.netMargin=f.salesTotal>0?f.netProfit/f.salesTotal:0;
+    const gross=r.list.reduce((a,x)=>a+x.cost,0), acc=r.list.reduce((a,x)=>a+x.accumulated,0);
+    f.fixedAssetsGross+=gross; f.accumulatedDep+=acc; f.fixedAssetsNet+=gross-acc; f.totalAssets+=gross-acc;
+    f.fixedAssetsList=(f.fixedAssetsList||[]).concat(r.list);
     return f;
   };
 })();
