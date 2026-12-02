@@ -6553,8 +6553,10 @@ function renderPL(f, label){
           <tbody>
             ${row('ناولون فواتير البيع',f.handlingFromSales,true,false,'var(--c-danger)')}
             ${row('فواتير الناولون المباشرة',f.handlingFromExpenses,true,false,'var(--c-danger)')}
+ ${(()=>{ const oh=handlingExpenses.filter(h=>finDateInPeriod(h.date,f.year,f.months)&&/رصيد افتتاح/.test(h.desc||'')).reduce((t,h)=>t+(h.total||0),0); return oh>0?row('↳ منها رصيد افتتاحي مرحّل من قبل التسجيل',oh,true,false,'var(--c-muted)'):''; })()}
             ${row('إجمالي الناولون — نقل/تسليم للعملاء',f.handlingCost,false,true,'var(--c-danger)',true)}
-            ${row('الربح بعد الناولون',f.grossProfit-f.handlingCost,false,true,(f.grossProfit-f.handlingCost)>=0?'var(--c-success)':'var(--c-danger)',true)}
+            ${f.cashOut_handling>f.handlingCost*1.1+1000?`<div style="padding:8px 12px;font-size:12px;background:#fff7e0;color:#92400e">⚠️ المدفوع للمقاولين من الخزينة (${fmt(Math.round(f.cashOut_handling))}) أكبر من الناولون المسجل هنا (${fmt(Math.round(f.handlingCost))}) — غالبًا فواتير ناولون ناقصة. شوف «تحليل الناولون ← مطابقة الناولون».</div>`:''}
+ ${row('الربح بعد الناولون',f.grossProfit-f.handlingCost,false,true,(f.grossProfit-f.handlingCost)>=0?'var(--c-success)':'var(--c-danger)',true)}
           </tbody>
         </table>
       </div>
@@ -9136,33 +9138,62 @@ function v24YearSelect(id,fn){ const cur=v24v(id)||String(new Date().getFullYear
 function v24RenderHandlingAnalysis(){
   const y=v24v('ha-year')||String(new Date().getFullYear()), m=v24v('ha-month');
   const pre=m?`${y}-${m}`:y;
-  const recs=getAllHandlingRecords().filter(r=>(r.date||'').startsWith(pre));
+  const allRecs=getAllHandlingRecords().filter(r=>(r.date||'').startsWith(pre));
+  const isOpenH=r=>r.kind==='expense'&&/رصيد افتتاح/.test(r.who||'');
+  const openRecs=allRecs.filter(isOpenH), recs=allRecs.filter(r=>!isOpenH(r)); // الرصيد الافتتاحي مش رحلة ولا تكلفة فترة
   const salesP=sales.filter(s=>(s.date||'').startsWith(pre));
   const salesTotal=v24Sum(salesP,s=>s.total), hTotal=v24Sum(recs,r=>r.amount);
   const target=v24Cfg('handlingTarget',8), pct=salesTotal?hTotal/salesTotal*100:0;
   // أطنان من مبيعات فيها ناولون
   const tonsOf=s=>((s.qty||0)*getProductUnitWeight(s.product))/1000;
   const byC={};
-  recs.forEach(r=>{ const k=r.contractor||'بدون اسم'; const o=byC[k]||(byC[k]={name:k,n:0,total:0,round:0,tons:0}); o.n++; o.total+=r.amount||0; if((r.amount||0)>=1000&&(r.amount%1000===0)) o.round++; });
+  recs.forEach(r=>{ const k=r.contractor||'بدون اسم'; const o=byC[k]||(byC[k]={name:k,n:0,total:0,saleCost:0,round:0,tons:0}); o.n++; o.total+=r.amount||0; if(r.kind==='sale') o.saleCost+=r.amount||0; if((r.amount||0)>=1000&&(r.amount%1000===0)) o.round++; });
   salesP.filter(s=>s.handling).forEach(s=>{ const k=s.handlingContractor||'بدون اسم'; if(byC[k]) byC[k].tons+=tonsOf(s); });
   const list=Object.values(byC).sort((a,b)=>b.total-a.total);
   const top=list[0]; const topShare=top&&hTotal?top.total/hTotal*100:0;
   // تكرار: نفس المقاول/اليوم/المبلغ
-  const seen={}, dups=[]; recs.forEach(r=>{ const k=[r.contractor,r.date,r.amount].join('|'); if(seen[k]) dups.push(r); seen[k]=1; });
+  const seen={}, dups=[]; recs.forEach(r=>{ const k=[r.contractor,r.date,r.amount,r.who].join('|'); if(seen[k]) dups.push(r); seen[k]=1; });
   // لكل عميل
-  const byCl={}; salesP.forEach(s=>{ const o=byCl[s.client||'—']||(byCl[s.client||'—']={name:s.client||'—',sales:0,h:0,tons:0}); o.sales+=s.total||0; o.h+=s.handling||0; o.tons+=tonsOf(s); });
+  const byCl={}; salesP.forEach(s=>{ const o=byCl[s.client||'—']||(byCl[s.client||'—']={name:s.client||'—',sales:0,h:0,tons:0,tonsH:0}); o.sales+=s.total||0; o.h+=s.handling||0; o.tons+=tonsOf(s); if(s.handling) o.tonsH+=tonsOf(s); });
   const cl=Object.values(byCl).filter(c=>c.sales>0).sort((a,b)=>b.h-a.h);
   // بدون ربط: مدفوع للمقاول من الخزينة ولا يقابله استحقاق
   const warns=[];
   if(pct>target) warns.push(`نسبة الناولون <b>${pct.toFixed(1)}%</b> من المبيعات — أعلى من الهدف (${target}%). الزيادة عن الهدف = <b>${fmt(Math.round(hTotal-salesTotal*target/100))}</b> ج.م`);
   if(topShare>60&&list.length>=1) warns.push(`<b>${v24Esc(top.name)}</b> بياخد ${topShare.toFixed(0)}% من إجمالي الناولون — اعتماد على مقاول واحد، اطلب عروض أسعار بديلة.`);
   list.forEach(c=>{ if(c.n>=4&&c.round/c.n>=0.7) warns.push(`<b>${v24Esc(c.name)}</b>: ${Math.round(c.round/c.n*100)}% من الدفعات مبالغ مستديرة بالألف (${c.round} من ${c.n}) — اطلب سند تسليم/وزن لكل رحلة.`); });
-  if(dups.length) warns.push(`${dups.length} حركة ناولون مكررة محتملة (نفس المقاول/اليوم/المبلغ).`);
+  if(dups.length) warns.push(`${dups.length} حركة ناولون مكررة محتملة (نفس المقاول/اليوم/المبلغ/البيان) — راجعها في «مطابقة الناولون» تحت. ممكن تكون عربيات حقيقية لنفس الوجهة.`);
+  if(openRecs.length) warns.push(`رصيد افتتاحي ${fmt(Math.round(v24Sum(openRecs,r=>r.amount)))} ج.م مستبعد من الأرقام دي (مرحّل من قبل التسجيل — مش رحلة). لكنه داخل في قائمة الدخل وأرصدة المقاولين.`);
   const noWeight=salesP.filter(s=>s.handling&&!getProductUnitWeight(s.product)).length;
   document.getElementById('ha-kpis').innerHTML=`<div class="v24-kpi"><div class="l">إجمالي الناولون</div><div class="v">${fmt(Math.round(hTotal))}</div></div><div class="v24-kpi"><div class="l">% من المبيعات</div><div class="v" style="color:${pct>target?'var(--c-danger)':'var(--c-success)'}">${pct.toFixed(1)}%</div></div><div class="v24-kpi"><div class="l">الهدف</div><div class="v">${target}%</div></div><div class="v24-kpi"><div class="l">عدد الحركات</div><div class="v">${recs.length}</div></div><div class="v24-kpi"><div class="l">متوسط الحركة</div><div class="v">${fmt(Math.round(recs.length?hTotal/recs.length:0))}</div></div>`;
   document.getElementById('ha-warn').innerHTML=warns.map(w=>`<div class="v24-warn">⚠️ ${w}</div>`).join('')+(noWeight?`<div class="v24-warn">ℹ️ ${noWeight} فاتورة بيع فيها ناولون من غير وزن وحدة للمنتج — سجّل وزن الوحدة في المخزون عشان تظهر التكلفة للطن.</div>`:'');
-  document.getElementById('ha-body').innerHTML=`<h4 style="margin:6px 0">حسب المقاول</h4><table class="v24-table"><thead><tr><th>المقاول</th><th>عدد الحركات</th><th>الإجمالي</th><th>% من الناولون</th><th>متوسط الحركة</th><th>أطنان (من الفواتير)</th><th>تكلفة/طن</th><th>مبالغ مستديرة</th></tr></thead><tbody>${list.map(c=>`<tr><td><b>${v24Esc(c.name)}</b></td><td>${c.n}</td><td>${fmt(Math.round(c.total))}</td><td>${hTotal?(c.total/hTotal*100).toFixed(0):0}%</td><td>${fmt(Math.round(c.total/c.n))}</td><td>${c.tons?c.tons.toFixed(1):'—'}</td><td>${c.tons?fmt(Math.round(c.total/c.tons)):'—'}</td><td>${c.round}/${c.n}</td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center;color:#888;padding:20px">لا توجد بيانات</td></tr>'}</tbody></table>
-  <h4 style="margin:18px 0 6px">حسب العميل (تكلفة التوصيل مقابل قيمة المبيعات)</h4><table class="v24-table"><thead><tr><th>العميل</th><th>مبيعات</th><th>ناولون</th><th>%</th><th>أطنان</th><th>تكلفة/طن</th></tr></thead><tbody>${cl.map(c=>{const p=c.sales?c.h/c.sales*100:0;return `<tr><td>${v24Esc(c.name)}</td><td>${fmt(Math.round(c.sales))}</td><td>${fmt(Math.round(c.h))}</td><td style="color:${p>target?'var(--c-danger)':'inherit'};font-weight:700">${p.toFixed(1)}%</td><td>${c.tons?c.tons.toFixed(1):'—'}</td><td>${c.tons&&c.h?fmt(Math.round(c.h/c.tons)):'—'}</td></tr>`;}).join('')||'<tr><td colspan="6" style="text-align:center;color:#888;padding:20px">—</td></tr>'}</tbody></table>`;
+  document.getElementById('ha-body').innerHTML=`<h4 style="margin:6px 0">حسب المقاول</h4><table class="v24-table"><thead><tr><th>المقاول</th><th>عدد الحركات</th><th>الإجمالي</th><th>% من الناولون</th><th>متوسط الحركة</th><th>أطنان (فواتير البيع)</th><th>تكلفة/طن (ناولون فواتير البيع ÷ أطنانها)</th><th>مبالغ مستديرة</th></tr></thead><tbody>${list.map(c=>`<tr><td><b>${v24Esc(c.name)}</b></td><td>${c.n}</td><td>${fmt(Math.round(c.total))}</td><td>${hTotal?(c.total/hTotal*100).toFixed(0):0}%</td><td>${fmt(Math.round(c.total/c.n))}</td><td>${c.tons?c.tons.toFixed(1):'—'}</td><td>${c.tons&&c.saleCost?fmt(Math.round(c.saleCost/c.tons)):'—'}</td><td>${c.round}/${c.n}</td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center;color:#888;padding:20px">لا توجد بيانات</td></tr>'}</tbody></table>
+  <h4 style="margin:18px 0 6px">حسب العميل (تكلفة التوصيل مقابل قيمة المبيعات)</h4><table class="v24-table"><thead><tr><th>العميل</th><th>مبيعات</th><th>ناولون</th><th>%</th><th>أطنان بناولون</th><th>تكلفة/طن</th></tr></thead><tbody>${cl.map(c=>{const p=c.sales?c.h/c.sales*100:0;return `<tr><td>${v24Esc(c.name)}</td><td>${fmt(Math.round(c.sales))}</td><td>${fmt(Math.round(c.h))}</td><td style="color:${p>target?'var(--c-danger)':'inherit'};font-weight:700">${p.toFixed(1)}%</td><td>${c.tonsH?c.tonsH.toFixed(1):'—'}</td><td>${c.tonsH&&c.h?fmt(Math.round(c.h/c.tonsH)):'—'}</td></tr>`;}).join('')||'<tr><td colspan="6" style="text-align:center;color:#888;padding:20px">—</td></tr>'}</tbody></table>${v24HndRecon(y,m,salesTotal)}`;
+}
+
+
+// ---------- مطابقة الناولون: المسجل (استحقاق) مقابل المدفوع من الخزينة ----------
+function v24HndRecon(y,m,salesTotal){
+  const isOpenH=r=>r.kind==='expense'&&/رصيد افتتاح/.test(r.who||'');
+  const recs=getAllHandlingRecords().filter(r=>!isOpenH(r)&&r.date), opens=getAllHandlingRecords().filter(isOpenH);
+  const paidAll=treasury.filter(t=>t.category==='ناولون / نقل'&&(t.type==='out'||!t.type));
+  const nameOf=t=>((typeof v24HndTreName==='function'?v24HndTreName(t):t.contractor)||'بدون اسم');
+  const pre=m?y+'-'+m:y, rp=recs.filter(r=>r.date.startsWith(pre)), pp=paidAll.filter(t=>(t.date||'').startsWith(pre));
+  const cost=rp.reduce((t,r)=>t+(r.amount||0),0), paid=pp.reduce((t,r)=>t+(r.amount||0),0), openAmt=opens.filter(r=>(r.date||'').startsWith(pre)).reduce((t,r)=>t+(r.amount||0),0);
+  const firstCost=recs.reduce((mn,r)=>(!mn||r.date<mn)?r.date:mn,''), paidBefore=pp.filter(t=>firstCost&&t.date<firstCost);
+  const mons=[...new Set([...rp.map(r=>r.date.slice(0,7)),...pp.map(t=>t.date.slice(0,7))])].sort();
+  let cum=0; const mrows=mons.map(k=>{ const c=rp.filter(r=>r.date.startsWith(k)).reduce((t,r)=>t+(r.amount||0),0), p=pp.filter(t=>t.date.startsWith(k)).reduce((t,r)=>t+(r.amount||0),0); cum+=p-c; return {k,c,p,d:p-c,cum}; });
+  const names=[...new Set([...rp.map(r=>r.contractor||'بدون اسم'),...pp.map(nameOf)])];
+  const crows=names.map(n=>{ const c=rp.filter(r=>(r.contractor||'بدون اسم')===n).reduce((t,r)=>t+(r.amount||0),0), p=pp.filter(t=>nameOf(t)===n).reduce((t,r)=>t+(r.amount||0),0); return {n,c,p,d:p-c}; }).sort((a,b)=>b.p-a.p);
+  const grp={}; rp.forEach(r=>{ const k=[r.contractor||'—',r.date,r.amount,r.who].join('|'); (grp[k]=grp[k]||{r,n:0}).n++; });
+  const dg=Object.values(grp).filter(g=>g.n>1).sort((a,b)=>b.n*b.r.amount-a.n*a.r.amount);
+  const pctRec=salesTotal?cost/salesTotal*100:0, pctPaid=salesTotal?paid/salesTotal*100:0, gap=paid-cost, color=Math.abs(gap)<1?'inherit':(gap>0?'var(--c-danger)':'#b26a00');
+  let h=`<h4 style="margin:22px 0 6px">🔎 مطابقة الناولون — المسجل مقابل المدفوع من الخزينة</h4>`;
+  h+=`<div class="v24-kpis" style="margin-bottom:8px"><div class="v24-kpi"><div class="l">تكلفة مسجلة (بدون الرصيد الافتتاحي)</div><div class="v">${fmt(Math.round(cost))}</div></div><div class="v24-kpi"><div class="l">مدفوع من الخزينة</div><div class="v">${fmt(Math.round(paid))}</div></div><div class="v24-kpi"><div class="l">الفرق (مدفوع − مسجل)</div><div class="v" style="color:${color}">${fmt(Math.round(gap))}</div></div><div class="v24-kpi"><div class="l">% من المبيعات: مسجل / مدفوع</div><div class="v">${pctRec.toFixed(1)}% / ${pctPaid.toFixed(1)}%</div></div></div>`;
+  if(gap>1000) h+=`<div class="v24-warn">⚠️ المدفوع للمقاولين أكبر من التكلفة المسجلة بـ <b>${fmt(Math.round(gap))}</b> ج.م${paidBefore.length?` — منها <b>${fmt(Math.round(paidBefore.reduce((t,x)=>t+(x.amount||0),0)))}</b> ج.م (${paidBefore.length} دفعة) قبل أول تكلفة مسجلة (${firstCost}) وملهاش فواتير ناولون مقابلها`:''}. غالبًا فيه فواتير/رحلات ناقصة، فتكلفة الناولون في قائمة الدخل أقل من الواقع (النسبة الحقيقية قريبة من ${pctPaid.toFixed(1)}% مش ${pctRec.toFixed(1)}%). سجّل فواتير الناولون الناقصة أو راجع الدفعات.${openAmt?` (الرصيد الافتتاحي ${fmt(Math.round(openAmt))} متحسب لوحده)`:''}</div>`;
+  h+=`<table class="v24-table"><thead><tr><th>الشهر</th><th>تكلفة مسجلة</th><th>مدفوع من الخزينة</th><th>الفرق</th><th>تراكمي</th></tr></thead><tbody>${mrows.map(r=>`<tr><td>${r.k}</td><td>${fmt(Math.round(r.c))}</td><td>${fmt(Math.round(r.p))}</td><td style="color:${r.d>0?'var(--c-danger)':'inherit'}">${fmt(Math.round(r.d))}</td><td>${fmt(Math.round(r.cum))}</td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center;color:#888">—</td></tr>'}</tbody></table>`;
+  h+=`<h4 style="margin:14px 0 6px">حسب المقاول (الفترة)</h4><table class="v24-table"><thead><tr><th>المقاول</th><th>تكلفة مسجلة</th><th>مدفوع</th><th>الفرق (مدفوع − مسجل)</th></tr></thead><tbody>${crows.map(r=>`<tr><td>${v24Esc(r.n)}</td><td>${fmt(Math.round(r.c))}</td><td>${fmt(Math.round(r.p))}</td><td style="color:${r.d>1000?'var(--c-danger)':'inherit'}">${fmt(Math.round(r.d))}</td></tr>`).join('')||'<tr><td colspan="4" style="text-align:center;color:#888">—</td></tr>'}</tbody></table>`;
+  if(dg.length) h+=`<h4 style="margin:14px 0 6px">حركات متكررة محتملة (نفس المقاول/اليوم/المبلغ/البيان)</h4><table class="v24-table"><thead><tr><th>التاريخ</th><th>المقاول</th><th>البيان</th><th>المبلغ</th><th>عدد المرات</th><th>المبلغ الزائد لو مكررة</th></tr></thead><tbody>${dg.map(g=>`<tr><td>${g.r.date}</td><td>${v24Esc(g.r.contractor||'—')}</td><td>${v24Esc(g.r.who)}</td><td>${fmt(Math.round(g.r.amount))}</td><td>${g.n}</td><td>${fmt(Math.round((g.n-1)*g.r.amount))}</td></tr>`).join('')}</tbody></table><div style="font-size:11px;color:#888;margin-top:4px">لو دي عربيات حقيقية لنفس الوجهة تجاهلها، ولو تكرار تسجيل احذف الزايد من تاب الناولون.</div>`;
+  return h;
 }
 
 // ---------- نقطة التعادل ----------
@@ -12245,6 +12276,7 @@ function finPlCsv(){
 // سبب كل يوم: صيانة (أمر صيانة بساعات توقف) ← توقف مسجل في الإنتاج ← حالة المعدة (متوقفة/تحت الصيانة) ← بدون إنتاج (غير مفسّر).
 const EQ_DAYS_AR=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 const EQ_CAUSE={maint:'صيانة',prodstop:'توقف مسجل في الإنتاج',status:'حالة المعدة (متوقفة)',manual:'سبب مسجّل يدويًا',nopro:'بدون إنتاج (غير مفسّر)'};
+const EQ_SHIFTS=['A','B']; // ورديات اليوم زي ما بتتسجل في الإنتاج
 function eqAddDays(d,n){ const x=new Date(d+'T12:00:00Z'); x.setUTCDate(x.getUTCDate()+n); return x.toISOString().slice(0,10); }
 function eqDow(d){ return new Date(d+'T12:00:00Z').getUTCDay(); }
 function eqStopCfg(){ const c=v24Cfg('stopCal',null)||{}; return {off:Array.isArray(c.off)?c.off:[5],hol:Array.isArray(c.hol)?c.hol:[]}; }
@@ -12252,7 +12284,7 @@ function eqIsInj(e){ return e.cat==='ماكينة حقن'; }
 function eqLastProdDate(){ const t=today(); let m=''; production.forEach(p=>{ if(p.date&&p.date<=t&&p.date>m) m=p.date; }); return m||t; }
 function eqStopDaysCalc(e,from,to){
   const cfg=eqStopCfg(), names=[e.model,e.name].filter(Boolean), mine=production.filter(p=>p.date&&names.indexOf(p.machine)>=0);
-  const out={e,from,to,hasData:mine.length>0,total:0,off:0,prodDays:0,prodList:[],offList:[],days:[],ranges:[],byCause:{maint:0,prodstop:0,status:0,manual:0,nopro:0},avail:null};
+  const out={e,from,to,hasData:mine.length>0,total:0,off:0,prodDays:0,prodList:[],offList:[],days:[],ranges:[],byCause:{maint:0,prodstop:0,status:0,manual:0,nopro:0},avail:null,sh:{slots:[],ranges:[],prodShifts:0,stopShifts:0,partialShifts:0,partialHours:0,byCause:{maint:0,prodstop:0,status:0,manual:0,nopro:0},oneShiftDays:0,avail:null}};
   if(!mine.length) return out;
   const first=mine.reduce((m,p)=>p.date<m?p.date:m,mine[0].date); const start=from>first?from:first; out.start=start; if(start>to) return out;
   const prodSet=new Set(mine.filter(p=>(p.actual||0)>0).map(p=>p.date)), byDate={}; // يوم تشغيل = فيه إنتاج سليم (كمية > 0)
@@ -12274,20 +12306,48 @@ function eqStopDaysCalc(e,from,to){
   out.days.forEach(x=>{ const r=out.ranges[out.ranges.length-1]; if(r&&r.cause===x.cause&&r.reason===x.reason&&between(r.to,x.d)){ r.to=x.d; r.n++; } else out.ranges.push({from:x.d,to:x.d,n:1,cause:x.cause,reason:x.reason}); });
   // الفترات غير المفسّرة اللي المستخدم كتب لها سبب بتتحسب «سبب مسجّل يدويًا»
   const notes=v24Cfg('stopNotes',{})||{};
-  out.ranges.forEach(r=>{ if(r.cause!=='nopro') return; const nt=notes[e.id+'|'+r.from]; if(!nt) return; r.cause='manual'; r.reason=nt; out.byCause.nopro-=r.n; out.byCause.manual+=r.n; out.days.forEach(x=>{ if(x.d>=r.from&&x.d<=r.to&&x.cause==='nopro'){ x.cause='manual'; x.reason=nt; } }); });
+  out.ranges.forEach(r=>{ if(r.cause!=='nopro') return; const nt=notes[e.id+'|'+r.from]||notes[e.id+'|'+r.from+'|'+EQ_SHIFTS[0]]; if(!nt) return; r.cause='manual'; r.reason=nt; out.byCause.nopro-=r.n; out.byCause.manual+=r.n; out.days.forEach(x=>{ if(x.d>=r.from&&x.d<=r.to&&x.cause==='nopro'){ x.cause='manual'; x.reason=nt; } }); });
+
+  // ===== تحليل على مستوى الوردية: كل وردية الماكينة وقفت فيها بتظهر (حتى لو اليوم فيه إنتاج من وردية تانية) =====
+  const SH=EQ_SHIFTS, recsBy={}; mine.forEach(p=>{ const k=p.date+'|'+p.shift; (recsBy[k]=recsBy[k]||[]).push(p); });
+  const dayInfo={}; out.days.forEach(x=>{ dayInfo[x.d]=x; });
+  const rsn=a=>[...new Set(a.map(p=>(p.stopReason||'').trim()).filter(Boolean))].join('، '), slots=[];
+  for(let d=start;d<=to;d=eqAddDays(d,1)){
+    const off=isOff(d); if(off&&!prodSet.has(d)) continue; // إجازة والماكينة مشتغلتش
+    SH.forEach(sh=>{
+      const rs=recsBy[d+'|'+sh]||[], act=rs.reduce((t,p)=>t+(p.actual||0),0), dt=rs.reduce((t,p)=>t+(p.downtime||0),0);
+      if(act>0){ slots.push({d,s:sh,state:dt>0?'partial':'prod',hours:dt,reason:dt>0?(rsn(rs)||'بدون سبب مسجل'):''}); return; }
+      if(off) return; // وردية فاضية في يوم إجازة اشتغلت فيه وردية تانية: مش متوقعة
+      let cause='nopro', reason='';
+      if(dayInfo[d]){ cause=dayInfo[d].cause; reason=dayInfo[d].reason; }
+      else if(maint[d]){ cause='maint'; reason=maint[d].map(w=>w.no+(w.type?' ('+w.type+')':'')).join('، '); }
+      else if(rs.some(p=>(p.downtime||0)>0||p.stopReason)){ cause='prodstop'; reason=rsn(rs)||'توقف مسجل'; }
+      else if(e.stopFrom&&d>=e.stopFrom&&d<=(e.stopTo||'9999-12-31')){ cause='status'; reason=e.stopReason||''; }
+      slots.push({d,s:sh,state:'stop',cause,reason,hours:dt});
+    });
+  }
+  const sNotes=v24Cfg('stopNotes',{})||{}, sr=[]; let prevI=-2;
+  slots.forEach((x,i)=>{ if(x.state!=='stop') return; const r=sr[sr.length-1];
+    if(r&&prevI===i-1&&r.cause===x.cause&&r.reason===x.reason){ r.to=x.d; r.toS=x.s; r.n++; r.i1=i; } else sr.push({from:x.d,fromS:x.s,to:x.d,toS:x.s,n:1,cause:x.cause,reason:x.reason,i0:i,i1:i}); prevI=i; });
+  sr.forEach(r=>{ if(r.cause!=='nopro') return; const nt=sNotes[e.id+'|'+r.from+'|'+r.fromS]||(r.fromS===SH[0]?sNotes[e.id+'|'+r.from]:''); if(!nt) return; r.cause='manual'; r.reason=nt; for(let i=r.i0;i<=r.i1;i++){ if(slots[i].state==='stop'){ slots[i].cause='manual'; slots[i].reason=nt; } } });
+  const sByC={maint:0,prodstop:0,status:0,manual:0,nopro:0}; let prodS=0,stopS=0,partS=0,partH=0; const perDay={};
+  slots.forEach(x=>{ (perDay[x.d]=perDay[x.d]||[]).push(x); if(x.state==='stop'){ stopS++; sByC[x.cause]++; } else { prodS++; if(x.state==='partial'){ partS++; partH+=x.hours; } } });
+  const oneShiftDays=Object.values(perDay).filter(a=>a.some(x=>x.state==='stop')&&a.some(x=>x.state!=='stop')).length;
+  out.sh={slots,ranges:sr,prodShifts:prodS,stopShifts:stopS,partialShifts:partS,partialHours:partH,byCause:sByC,oneShiftDays,avail:(prodS+stopS)?prodS/(prodS+stopS):null};
   const wd=out.prodDays+out.days.length; out.avail=wd?out.prodDays/wd:null;
   return out;
 }
 function eqStopDaysCell(e){
   const to=eqLastProdDate(), from=today().slice(0,4)+'-01-01', r=eqStopDaysCalc(e,from,to);
   if(!r.hasData) return '<span style="color:var(--c-muted);font-size:11px">لا إنتاج مسجل</span>';
-  return `<a href="#eq-stopdays" style="text-decoration:none"><strong style="color:${r.days.length?'var(--c-danger)':'var(--c-success)'}">${r.days.length}</strong> يوم</a>`;
+  return `<a href="#eq-stopdays" style="text-decoration:none"><strong style="color:${r.days.length?'var(--c-danger)':'var(--c-success)'}">${r.days.length}</strong> يوم<br><span style="font-size:11px;color:var(--c-muted)">${r.sh.stopShifts} وردية متوقفة</span></a>`;
 }
 function eqSdSaveCfg(){
   const off=[0,1,2,3,4,5,6].filter(i=>document.getElementById('eqsd-off'+i)&&document.getElementById('eqsd-off'+i).checked);
   const c=eqStopCfg(); v24SetCfg('stopCal',{off,hol:c.hol}); renderEqStopDays();
 }
 function eqSdSaveNote(id,from,val){ const n=Object.assign({},v24Cfg('stopNotes',{})||{}); const k=id+'|'+from; if(String(val).trim()) n[k]=String(val).trim(); else delete n[k]; v24SetCfg('stopNotes',n); renderEqStopDays(); }
+function eqSdSaveShiftNote(id,from,sh,val){ const n=Object.assign({},v24Cfg('stopNotes',{})||{}); const k=id+'|'+from+'|'+sh; if(String(val).trim()) n[k]=String(val).trim(); else delete n[k]; v24SetCfg('stopNotes',n); renderEqStopDays(); }
 function eqSdAddHoliday(){ const d=(document.getElementById('eqsd-hol')||{}).value; if(!d) return; const c=eqStopCfg(); if(c.hol.indexOf(d)<0) c.hol.push(d); c.hol.sort(); v24SetCfg('stopCal',c); renderEqStopDays(); }
 function eqSdDelHoliday(d){ const c=eqStopCfg(); c.hol=c.hol.filter(x=>x!==d); v24SetCfg('stopCal',c); renderEqStopDays(); }
 function eqSdPreset(k){
@@ -12304,29 +12364,36 @@ function eqSdGet(){
 function renderEqStopDays(){
   const host=document.getElementById('eq-stopdays'); if(!host) return;
   if(!document.getElementById('eqsd-from')){
-    host.innerHTML=`<div class="card" style="margin-top:16px"><div class="card-header"><h3>📅 أيام التوقف الفعلية لماكينات الحقن (تلقائي)</h3></div><div class="card-body">
-    <div style="font-size:12px;color:var(--c-muted);line-height:1.8;margin-bottom:10px">أي يوم شغل مفيش فيه إنتاج على الماكينة بيتحسب يوم توقف — مش أيام الصيانة بس. بيتحسب من سجلات الإنتاج من أول يوم إنتاج مسجل للماكينة. الإجازة الأسبوعية والعطلات مش بتتحسب توقف (إلا لو الماكينة اشتغلت فيها).</div>
+    host.innerHTML=`<div class="card" style="margin-top:16px"><div class="card-header"><h3>📅 أيام وورديات التوقف الفعلية لماكينات الحقن (تلقائي)</h3></div><div class="card-body">
+    <div style="font-size:12px;color:var(--c-muted);line-height:1.8;margin-bottom:10px">أي وردية (A أو B) الماكينة مكانش فيها إنتاج بتتحسب وردية توقف وبتظهر باسمها وسببها — حتى لو الوردية التانية في نفس اليوم اشتغلت. «يوم توقف كامل» = الورديتين وقفوا. الوردية اللي اشتغلت وفيها ساعات توقف مسجلة بتظهر «توقف جزئي» بساعاتها وسببها. الإجازة الأسبوعية والعطلات مش بتتحسب توقف.</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><label style="font-size:12px">من <input type="date" id="eqsd-from" onchange="renderEqStopDays()"></label><label style="font-size:12px">إلى <input type="date" id="eqsd-to" onchange="renderEqStopDays()"></label>
-    <button class="btn" onclick="eqSdPreset('year')">السنة</button><button class="btn" onclick="eqSdPreset('month')">آخر شهر</button><button class="btn" onclick="eqSdPreset('30')">آخر 30 يوم</button><button class="btn" onclick="eqSdPreset('all')">كل الفترة</button><button class="btn" onclick="eqSdCsv()">📄 تصدير الأيام CSV</button></div>
+    <button class="btn" onclick="eqSdPreset('year')">السنة</button><button class="btn" onclick="eqSdPreset('month')">آخر شهر</button><button class="btn" onclick="eqSdPreset('30')">آخر 30 يوم</button><button class="btn" onclick="eqSdPreset('all')">كل الفترة</button><button class="btn" onclick="eqSdCsv()">📄 تصدير الورديات CSV</button></div>
     <div id="eqsd-cal" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:12px"></div><div id="eqsd-body"></div></div></div>`;
   }
   const cfg=eqStopCfg(); const cal=document.getElementById('eqsd-cal');
   cal.innerHTML=`<span style="font-weight:600">الإجازة الأسبوعية:</span>${EQ_DAYS_AR.map((n,i)=>`<label><input type="checkbox" id="eqsd-off${i}" ${cfg.off.indexOf(i)>=0?'checked':''} onchange="eqSdSaveCfg()"> ${n}</label>`).join('')}<span style="margin-right:12px;font-weight:600">عطلات:</span><input type="date" id="eqsd-hol"><button class="btn" onclick="eqSdAddHoliday()">➕ إضافة</button>${cfg.hol.map(d=>`<span class="badge badge-gray" style="cursor:pointer" title="اضغط للحذف" onclick="eqSdDelHoliday('${d}')">${d} ✖</span>`).join(' ')}`;
   const g=eqSdGet(), esc=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const pc=x=>x==null?'—':Math.round(x*100)+'%';
-  const rowsHtml=g.res.map(r=>`<tr><td><strong>${esc(r.e.name)}</strong></td>${r.hasData?`<td>${r.total}</td><td>${r.off}</td><td>${r.prodDays}</td><td style="font-weight:700;color:${r.days.length?'var(--c-danger)':'var(--c-success)'}">${r.days.length}</td><td>${pc(r.avail)}</td><td>${r.byCause.maint}</td><td>${r.byCause.prodstop}</td><td>${r.byCause.status}</td><td>${r.byCause.manual}</td><td style="${r.byCause.nopro?'color:var(--c-danger);font-weight:700':''}">${r.byCause.nopro}</td>`:'<td colspan="10" style="color:var(--c-muted)">لا يوجد إنتاج مسجل للماكينة دي</td>'}</tr>`).join('');
-  const det=g.res.filter(r=>r.hasData&&r.ranges.length).map(r=>`<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">${esc(r.e.name)} — ${r.days.length} يوم توقف في ${r.ranges.length} فترة</summary><div style="overflow:auto"><table style="margin-top:6px"><thead><tr><th>من</th><th>إلى</th><th>عدد الأيام</th><th>السبب</th><th>تفاصيل</th></tr></thead><tbody>${r.ranges.map(x=>`<tr><td>${x.from}</td><td>${x.to}</td><td><strong>${x.n}</strong></td><td>${EQ_CAUSE[x.cause]}</td><td style="font-size:11px">${(x.cause==='nopro'||x.cause==='manual')?`<input type="text" value="${esc(x.cause==='manual'?x.reason:'')}" placeholder="اكتب سبب التوقف…" style="width:100%;min-width:180px;padding:4px 6px;border:1px solid var(--c-border);border-radius:4px;font-size:12px" onchange="eqSdSaveNote('${r.e.id}','${x.from}',this.value)">`:esc(x.reason)}</td></tr>`).join('')}</tbody></table></div></details>`).join('');
-  document.getElementById('eqsd-body').innerHTML=`<div style="overflow:auto"><table><thead><tr><th>الماكينة</th><th>أيام الفترة</th><th>إجازات</th><th>أيام تشغيل</th><th>أيام التوقف</th><th>الإتاحة</th><th>صيانة</th><th>توقف مسجل بالإنتاج</th><th>حالة المعدة</th><th>سبب مسجّل</th><th>بدون إنتاج (غير مفسّر)</th></tr></thead><tbody>${rowsHtml}</tbody></table></div><div style="font-size:11px;color:var(--c-muted);margin-top:6px">الإتاحة = أيام التشغيل ÷ (أيام التشغيل + أيام التوقف). الفترة بتتحسب لحد آخر يوم إنتاج مسجل (${g.to}) عشان الأيام اللي لسه متسجلتش متتحسبش توقف. «بدون إنتاج (غير مفسّر)» = يوم مفيش عليه إنتاج ولا أمر صيانة ولا سبب توقف مسجل. افتح الماكينة تحت واكتب سبب كل فترة فتتحسب «سبب مسجّل».</div>${det}`;
+  const pc=x=>x==null?'—':Math.round(x*100)+'%', dn=d=>EQ_DAYS_AR[eqDow(d)];
+  const rowsHtml=g.res.map(r=>{ const h=r.sh; return `<tr><td><strong>${esc(r.e.name)}</strong></td>${r.hasData?`<td>${r.prodDays}</td><td style="font-weight:700;color:${r.days.length?'var(--c-danger)':'var(--c-success)'}">${r.days.length}</td><td>${h.prodShifts}</td><td style="font-weight:700;color:${h.stopShifts?'var(--c-danger)':'var(--c-success)'}">${h.stopShifts}</td><td>${h.oneShiftDays}</td><td>${h.partialShifts} / ${fmt(Math.round(h.partialHours*10)/10)} س</td><td>${pc(h.avail)}</td><td>${h.byCause.maint}</td><td>${h.byCause.prodstop}</td><td>${h.byCause.status}</td><td>${h.byCause.manual}</td><td style="${h.byCause.nopro?'color:var(--c-danger);font-weight:700':''}">${h.byCause.nopro}</td>`:'<td colspan="12" style="color:var(--c-muted)">لا يوجد إنتاج مسجل للماكينة دي</td>'}</tr>`; }).join('');
+  const noteInput=(r,x)=>`<input type="text" value="${esc(x.cause==='manual'?x.reason:'')}" placeholder="اكتب سبب التوقف…" style="width:100%;min-width:180px;padding:4px 6px;border:1px solid var(--c-border);border-radius:4px;font-size:12px" onchange="eqSdSaveShiftNote('${r.e.id}','${x.from}','${x.fromS}',this.value)">`;
+  const det=g.res.filter(r=>r.hasData).map(r=>{ const h=r.sh, stops=h.slots.filter(x=>x.state==='stop'), parts=h.slots.filter(x=>x.state==='partial');
+    if(!h.ranges.length&&!parts.length) return '';
+    return `<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px;font-weight:600">${esc(r.e.name)} — ${h.stopShifts} وردية متوقفة في ${h.ranges.length} فترة${h.partialShifts?' · '+h.partialShifts+' وردية توقف جزئي':''}</summary>
+    <div style="overflow:auto"><table style="margin-top:6px"><thead><tr><th>من (وردية)</th><th>إلى (وردية)</th><th>عدد الورديات</th><th>السبب</th><th>تفاصيل</th></tr></thead><tbody>${h.ranges.map(x=>`<tr><td>${x.from} <small>${dn(x.from)}</small> — <strong>${x.fromS}</strong></td><td>${x.to} <small>${dn(x.to)}</small> — <strong>${x.toS}</strong></td><td><strong>${x.n}</strong></td><td>${EQ_CAUSE[x.cause]}</td><td style="font-size:11px">${(x.cause==='nopro'||x.cause==='manual')?noteInput(r,x):esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>
+    <details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px">كل ورديات التوقف واحدة واحدة (${stops.length})</summary><div style="overflow:auto;max-height:340px"><table style="margin-top:4px"><thead><tr><th>التاريخ</th><th>اليوم</th><th>الوردية</th><th>السبب</th><th>تفاصيل</th></tr></thead><tbody>${stops.map(x=>`<tr><td>${x.d}</td><td>${dn(x.d)}</td><td><strong>${x.s}</strong></td><td>${EQ_CAUSE[x.cause]}</td><td style="font-size:11px">${x.cause==='nopro'?'<span style="color:var(--c-danger)">— لم يُسجل سبب —</span>':esc(x.reason)}</td></tr>`).join('')}</tbody></table></div></details>
+    ${parts.length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px">ورديات توقف جزئي — اشتغلت وفيها ساعات توقف (${parts.length})</summary><div style="overflow:auto;max-height:340px"><table style="margin-top:4px"><thead><tr><th>التاريخ</th><th>الوردية</th><th>ساعات التوقف</th><th>السبب</th></tr></thead><tbody>${parts.map(x=>`<tr><td>${x.d}</td><td><strong>${x.s}</strong></td><td>${fmt(x.hours)}</td><td style="font-size:11px">${x.reason==='بدون سبب مسجل'?'<span style="color:var(--c-danger)">— بدون سبب مسجل —</span>':esc(x.reason)}</td></tr>`).join('')}</tbody></table></div></details>`:''}</details>`; }).join('');
+  document.getElementById('eqsd-body').innerHTML=`<div style="overflow:auto"><table><thead><tr><th>الماكينة</th><th>أيام تشغيل</th><th>أيام توقف كامل</th><th>ورديات تشغيل</th><th>ورديات متوقفة</th><th>أيام فيها وردية واحدة متوقفة</th><th>توقف جزئي (ورديات / ساعات)</th><th>إتاحة الورديات</th><th>صيانة</th><th>توقف مسجل</th><th>حالة المعدة</th><th>سبب مسجّل</th><th>بدون سبب</th></tr></thead><tbody>${rowsHtml}</tbody></table></div><div style="font-size:11px;color:var(--c-muted);margin-top:6px">إتاحة الورديات = ورديات التشغيل ÷ (ورديات التشغيل + ورديات التوقف). الفترة بتتحسب لحد آخر يوم إنتاج مسجل (${g.to}). «بدون سبب» = وردية مفيش فيها إنتاج ولا أمر صيانة ولا سبب توقف مسجل. افتح الماكينة تحت واكتب سبب كل فترة فتتحسب «سبب مسجّل». ملحوظة: وردية ناقصة ممكن تكون وردية متسجلتش — راجعها.</div>${det}`;
 }
 function eqSdCsv(){
-  const g=eqSdGet(), rows=[['الماكينة','التاريخ','السبب','التفاصيل']]; g.res.forEach(r=>r.days.forEach(x=>rows.push([r.e.name,x.d,EQ_CAUSE[x.cause],x.reason])));
+  const g=eqSdGet(), rows=[['الماكينة','التاريخ','اليوم','الوردية','الحالة','السبب','التفاصيل','ساعات التوقف']];
+  g.res.forEach(r=>r.sh.slots.filter(x=>x.state!=='prod').forEach(x=>rows.push([r.e.name,x.d,EQ_DAYS_AR[eqDow(x.d)],x.s,x.state==='stop'?'توقف كامل للوردية':'توقف جزئي',x.state==='stop'?EQ_CAUSE[x.cause]:'ساعات توقف مسجلة',x.reason||'',x.state==='partial'?x.hours:''])));
   const csv='\ufeff'+rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\n');
-  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='ايام_توقف_الماكينات_'+g.from+'_'+g.to+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); a.download='ورديات_توقف_الماكينات_'+g.from+'_'+g.to+'.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
 
 // ================= رسومات وتحليل التوقف في الملف التعريفي للمعدات =================
-const PMR_COL={prod:'#86efac',off:'#e5e7eb',none:'#ffffff',maint:'#3b82f6',prodstop:'#f59e0b',status:'#8b5cf6',manual:'#14b8a6',nopro:'#ef4444'};
-const PMR_LBL={prod:'تشغيل (فيه إنتاج)',off:'إجازة',none:'خارج الفترة',maint:'صيانة',prodstop:'توقف مسجل في الإنتاج',status:'حالة المعدة (متوقفة)',manual:'سبب مسجّل يدويًا',nopro:'بدون إنتاج (غير مفسّر)'};
+const PMR_COL={prod:'#86efac',partial:'#fde047',off:'#e5e7eb',none:'#ffffff',maint:'#3b82f6',prodstop:'#f59e0b',status:'#8b5cf6',manual:'#14b8a6',nopro:'#ef4444'};
+const PMR_LBL={prod:'تشغيل (فيه إنتاج)',partial:'اشتغلت مع توقف جزئي (ساعات)',off:'إجازة',none:'خارج الفترة',maint:'صيانة',prodstop:'توقف مسجل في الإنتاج',status:'حالة المعدة (متوقفة)',manual:'سبب مسجّل يدويًا',nopro:'بدون إنتاج (غير مفسّر)'};
 const PMR_STOP_KEYS=['maint','prodstop','status','manual','nopro'];
 const PMR_MON=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const PMR_CHART_STYLE='-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid';
@@ -12335,32 +12402,32 @@ function pmrEsc(x){ return String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp
 function pmrLegend(keys,counts){ return `<div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;margin-top:6px">${keys.map(k=>`<span><span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:${PMR_COL[k]};border:1px solid #cbd5e1;vertical-align:-1px;margin-left:4px;${PMR_CHART_STYLE}"></span>${PMR_LBL[k]}${counts&&counts[k]!=null?' <strong>'+counts[k]+'</strong>':''}</span>`).join('')}</div>`; }
 function pmrBox(title,inner,note){ return `<div style="border:1px solid #d3d1c7;border-radius:8px;padding:10px;margin-bottom:10px;${PMR_CHART_STYLE}"><div style="font-size:12px;font-weight:700;margin-bottom:6px">${title}</div>${inner}${note?`<div style="font-size:10px;color:#888;margin-top:4px">${note}</div>`:''}</div>`; }
 // دونات: أيام التوقف حسب السبب
-function pmrDonut(byCause){
+function pmrDonut(byCause,unit){ unit=unit||'يوم';
   const parts=PMR_STOP_KEYS.map(k=>({k,v:byCause[k]||0})).filter(x=>x.v>0), tot=parts.reduce((t,x)=>t+x.v,0);
-  if(!tot) return '<div style="font-size:12px;color:#16a34a;padding:10px">لا توجد أيام توقف في الفترة 🎉</div>';
+  if(!tot) return '<div style="font-size:12px;color:#16a34a;padding:10px">لا يوجد توقف في الفترة 🎉</div>';
   const r=48, C=2*Math.PI*r; let acc=0;
-  const arcs=parts.map(x=>{ const len=x.v/tot*C; const el=`<circle cx="70" cy="70" r="${r}" fill="none" stroke="${PMR_COL[x.k]}" stroke-width="24" stroke-dasharray="${len.toFixed(2)} ${(C-len).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 70 70)"><title>${PMR_LBL[x.k]}: ${x.v} يوم</title></circle>`; acc+=len; return el; }).join('');
-  return `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><svg width="140" height="140" viewBox="0 0 140 140" style="${PMR_SVG_STYLE}">${arcs}<text x="70" y="68" text-anchor="middle" font-size="22" font-weight="700" fill="#2c2c2a">${tot}</text><text x="70" y="86" text-anchor="middle" font-size="10" fill="#888">يوم توقف</text></svg><div style="flex:1;min-width:180px">${parts.map(x=>`<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid #f1f1ec"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${PMR_COL[x.k]};margin-left:6px;${PMR_CHART_STYLE}"></span>${PMR_LBL[x.k]}</span><span><strong>${x.v}</strong> يوم (${Math.round(x.v/tot*100)}%)</span></div>`).join('')}</div></div>`;
+  const arcs=parts.map(x=>{ const len=x.v/tot*C; const el=`<circle cx="70" cy="70" r="${r}" fill="none" stroke="${PMR_COL[x.k]}" stroke-width="24" stroke-dasharray="${len.toFixed(2)} ${(C-len).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 70 70)"><title>${PMR_LBL[x.k]}: ${x.v} ${unit}</title></circle>`; acc+=len; return el; }).join('');
+  return `<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><svg width="140" height="140" viewBox="0 0 140 140" style="${PMR_SVG_STYLE}">${arcs}<text x="70" y="68" text-anchor="middle" font-size="22" font-weight="700" fill="#2c2c2a">${tot}</text><text x="70" y="86" text-anchor="middle" font-size="10" fill="#888">${unit} توقف</text></svg><div style="flex:1;min-width:180px">${parts.map(x=>`<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid #f1f1ec"><span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${PMR_COL[x.k]};margin-left:6px;${PMR_CHART_STYLE}"></span>${PMR_LBL[x.k]}</span><span><strong>${x.v}</strong> ${unit} (${Math.round(x.v/tot*100)}%)</span></div>`).join('')}</div></div>`;
 }
 // أعمدة متراكمة: أيام التوقف لكل شهر حسب السبب
 function pmrStackedMonthly(monthly){ // monthly[0..11] = {cause:count}
   const W=560,H=190,pl=10,pr=10,pt=18,pb=34, bw=(W-pl-pr)/12, max=Math.max(1,...monthly.map(m=>PMR_STOP_KEYS.reduce((t,k)=>t+(m[k]||0),0)));
   let g='';
   monthly.forEach((m,i)=>{ const x=W-pr-(i+1)*bw+bw*0.15, w=bw*0.7; let y=H-pb; const tot=PMR_STOP_KEYS.reduce((t,k)=>t+(m[k]||0),0);
-    PMR_STOP_KEYS.forEach(k=>{ const v=m[k]||0; if(!v) return; const h=v/max*(H-pb-pt); y-=h; g+=`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${PMR_COL[k]}"><title>${PMR_MON[i]} — ${PMR_LBL[k]}: ${v} يوم</title></rect>`; });
+    PMR_STOP_KEYS.forEach(k=>{ const v=m[k]||0; if(!v) return; const h=v/max*(H-pb-pt); y-=h; g+=`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${PMR_COL[k]}"><title>${PMR_MON[i]} — ${PMR_LBL[k]}: ${v}</title></rect>`; });
     if(tot) g+=`<text x="${(x+w/2).toFixed(1)}" y="${(y-3).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#2c2c2a">${tot}</text>`;
     g+=`<text x="${(x+w/2).toFixed(1)}" y="${H-pb+13}" text-anchor="middle" font-size="9" fill="#555">${PMR_MON[i].slice(0,5)}</text>`; });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:640px;height:auto;${PMR_SVG_STYLE}"><line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#cbd5e1"/>${g}</svg>`;
 }
 // خريطة السنة: كل يوم لونه حسب حالته
-function pmrHeatmap(year,dayState){ // dayState[date] = {k,tip}
-  const cell=16,gap=2,pr=64,pt=16,W=6+31*(cell+gap)+pr,H=pt+12*(cell+gap)+4; let g='';
+function pmrHeatmap(year,shiftState){ // shiftState[date] = {A:{k,tip},B:{k,tip}} — كل يوم خليتين: الوردية A فوق، B تحت
+  const cell=16,gap=2,pr=64,pt=16,W=6+31*(cell+gap)+pr,H=pt+12*(cell+gap)+4,half=cell/2; let g='';
   for(let d=1;d<=31;d++) g+=`<text x="${W-pr-(d-1)*(cell+gap)-cell/2}" y="11" text-anchor="middle" font-size="8" fill="#888">${d}</text>`;
   for(let m=0;m<12;m++){ const y=pt+m*(cell+gap); g+=`<text x="${W-4}" y="${y+12}" text-anchor="end" font-size="10" fill="#555">${PMR_MON[m]}</text>`;
     const dim=new Date(Date.UTC(+year,m+1,0)).getUTCDate();
-    for(let d=1;d<=dim;d++){ const ds=year+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'), st=dayState[ds]||{k:'none',tip:''}; const x=W-pr-d*(cell+gap)+gap;
-      g+=`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="${PMR_COL[st.k]}" stroke="#d1d5db" stroke-width="0.6"><title>${ds} — ${PMR_LBL[st.k]}${st.tip?': '+pmrEsc(st.tip):''}</title></rect>`; } }
-  return `<div style="overflow:auto"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;max-width:780px;height:auto;${PMR_SVG_STYLE}">${g}</svg></div>`;
+    for(let d=1;d<=dim;d++){ const ds=year+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'), st=shiftState[ds]||{}; const x=W-pr-d*(cell+gap)+gap;
+      EQ_SHIFTS.forEach((sh,si)=>{ const c=st[sh]||{k:'none',tip:''}; g+=`<rect x="${x}" y="${y+si*half}" width="${cell}" height="${half}" fill="${PMR_COL[c.k]}" stroke="#d1d5db" stroke-width="0.5"><title>${ds} — الوردية ${sh}: ${PMR_LBL[c.k]}${c.tip?' — '+pmrEsc(c.tip):''}</title></rect>`; }); } }
+  return `<div style="overflow:auto"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:560px;max-width:780px;height:auto;${PMR_SVG_STYLE}">${g}</svg></div><div style="font-size:10px;color:#888">كل يوم خليتين: العلوية الوردية ${EQ_SHIFTS[0]} والسفلية الوردية ${EQ_SHIFTS[1]}.</div>`;
 }
 // أعمدة أفقية (HTML): ساعات التوقف حسب السبب
 function pmrHBars(items,unit,color){ // items=[{l,v,n,c}]
@@ -12388,25 +12455,27 @@ function pmrYearRange(year){ const to0=eqLastProdDate(); const end=year+'-12-31'
 function pmrStopSection(eq,year){
   const rg=pmrYearRange(year), r=eqStopDaysCalc(eq,rg.from,rg.to);
   if(!r.hasData) return '';
-  // حالة كل يوم
-  const st={}; r.prodList.forEach(d=>{ st[d]={k:'prod',tip:''}; }); r.offList.forEach(d=>{ st[d]={k:'off',tip:''}; }); r.days.forEach(x=>{ st[x.d]={k:x.cause,tip:x.reason}; });
-  const monthly=Array.from({length:12},()=>({})); r.days.forEach(x=>{ const m=+x.d.slice(5,7)-1; monthly[m][x.cause]=(monthly[m][x.cause]||0)+1; });
-  // ساعات التوقف المسجلة حسب السبب (كل الأسباب + بدون سبب)
+  const h=r.sh;
+  // حالة كل وردية في كل يوم (للخريطة)
+  const st={}; r.offList.forEach(d=>{ st[d]={A:{k:'off'},B:{k:'off'}}; }); h.slots.forEach(x=>{ st[x.d]=st[x.d]||{}; st[x.d][x.s]={k:x.state==='stop'?x.cause:x.state,tip:x.reason||''}; });
+  const monthly=Array.from({length:12},()=>({})); h.slots.filter(x=>x.state==='stop').forEach(x=>{ const m=+x.d.slice(5,7)-1; monthly[m][x.cause]=(monthly[m][x.cause]||0)+1; });
   const names=[eq.model,eq.name].filter(Boolean), hrs={}; production.filter(p=>names.indexOf(p.machine)>=0&&(p.date||'').startsWith(year)&&(p.downtime||0)>0).forEach(p=>{ const k=(p.stopReason||'').trim()||'بدون سبب مسجل'; (hrs[k]=hrs[k]||{v:0,n:0}); hrs[k].v+=p.downtime||0; hrs[k].n++; });
   const hItems=Object.entries(hrs).sort((a,b)=>b[1].v-a[1].v).map(([l,o])=>({l,v:o.v,n:o.n,c:l==='بدون سبب مسجل'?'#ef4444':'#f59e0b'}));
-  const woH=workOrders.filter(w=>w.equipId==eq.id&&(w.date||'').startsWith(year)&&(w.hours||0)>0).reduce((t,w)=>t+w.hours,0);
-  if(woH>0) hItems.push({l:'صيانة (أوامر الشغل)',v:woH,n:workOrders.filter(w=>w.equipId==eq.id&&(w.date||'').startsWith(year)&&(w.hours||0)>0).length,c:'#3b82f6'});
-  hItems.sort((a,b)=>b.v-a.v);
+  const woList=workOrders.filter(w=>w.equipId==eq.id&&(w.date||'').startsWith(year)&&(w.hours||0)>0), woH=woList.reduce((t,w)=>t+w.hours,0);
+  if(woH>0) hItems.push({l:'صيانة (أوامر الشغل)',v:woH,n:woList.length,c:'#3b82f6'}); hItems.sort((a,b)=>b.v-a.v);
   const kp=(l,v,c)=>`<div style="flex:1;min-width:110px;border:1px solid #d3d1c7;border-radius:6px;padding:8px 10px"><div style="font-size:10px;color:#888">${l}</div><div style="font-size:17px;font-weight:700;${c?'color:'+c:''}">${v}</div></div>`;
-  const cnt=Object.assign({prod:r.prodDays,off:r.off},r.byCause);
-  const rangesHtml=r.ranges.length?`<table style="width:100%"><thead><tr><th>من</th><th>إلى</th><th>الأيام</th><th>السبب</th><th>التفاصيل</th></tr></thead><tbody>${r.ranges.map(x=>`<tr><td>${x.from}</td><td>${x.to}</td><td><strong>${x.n}</strong></td><td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${PMR_COL[x.cause]};margin-left:5px;${PMR_CHART_STYLE}"></span>${PMR_LBL[x.cause]}</td><td style="font-size:11px">${x.cause==='nopro'?'<span style="color:#b91c1c">— لم يُسجل سبب —</span>':pmrEsc(x.reason)}</td></tr>`).join('')}</tbody></table>`:'<p style="font-size:12px;color:#16a34a">لا توجد فترات توقف 🎉</p>';
-  return `<div style="margin-top:16px"><div style="font-size:13px;font-weight:700;color:var(--c-primary);margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--c-border)">🛑 تحليل التوقف الكامل (كل الأسباب حتى غير المفسّرة) — ${year}</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${kp('أيام التشغيل',r.prodDays)}${kp('أيام التوقف',r.days.length,r.days.length?'#dc2626':'#16a34a')}${kp('الإتاحة',r.avail==null?'—':Math.round(r.avail*100)+'%')}${kp('بدون سبب (أيام)',r.byCause.nopro,r.byCause.nopro?'#dc2626':'#16a34a')}${kp('ساعات توقف مسجلة',fmt(Math.round(Object.values(hrs).reduce((t,o)=>t+o.v,0))))}</div>
-  ${pmrBox('أيام التوقف حسب السبب',pmrDonut(r.byCause),'الفترة: '+rg.from+' إلى '+rg.to+' — الإجازة الأسبوعية والعطلات غير محسوبة توقف')}
-  ${pmrBox('أيام التوقف شهريًا (موزعة حسب السبب)',pmrStackedMonthly(monthly)+pmrLegend(PMR_STOP_KEYS,null))}
-  ${pmrBox('خريطة السنة — كل يوم وحالته',pmrHeatmap(year,st)+pmrLegend(['prod','off','maint','prodstop','status','manual','nopro','none'],cnt))}
+  const cnt={prod:h.prodShifts-h.partialShifts,partial:h.partialShifts,off:r.off*2}; Object.assign(cnt,h.byCause);
+  const dn=d=>EQ_DAYS_AR[eqDow(d)];
+  const rangesHtml=h.ranges.length?`<table style="width:100%"><thead><tr><th>من (وردية)</th><th>إلى (وردية)</th><th>عدد الورديات</th><th>السبب</th><th>التفاصيل</th></tr></thead><tbody>${h.ranges.map(x=>`<tr><td>${x.from} <small>${dn(x.from)}</small> — <strong>${x.fromS}</strong></td><td>${x.to} <small>${dn(x.to)}</small> — <strong>${x.toS}</strong></td><td><strong>${x.n}</strong></td><td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${PMR_COL[x.cause]};margin-left:5px;${PMR_CHART_STYLE}"></span>${PMR_LBL[x.cause]}</td><td style="font-size:11px">${x.cause==='nopro'?'<span style="color:#b91c1c">— لم يُسجل سبب —</span>':pmrEsc(x.reason)}</td></tr>`).join('')}</tbody></table>`:'<p style="font-size:12px;color:#16a34a">لا توجد ورديات توقف 🎉</p>';
+  const parts=h.slots.filter(x=>x.state==='partial');
+  const partHtml=parts.length?`<div style="font-size:12px;font-weight:700;margin:12px 0 4px">ورديات اشتغلت وفيها توقف جزئي (${parts.length} وردية — ${fmt(Math.round(h.partialHours*10)/10)} ساعة)</div><table style="width:100%"><thead><tr><th>التاريخ</th><th>اليوم</th><th>الوردية</th><th>ساعات التوقف</th><th>السبب</th></tr></thead><tbody>${parts.map(x=>`<tr><td>${x.d}</td><td>${dn(x.d)}</td><td><strong>${x.s}</strong></td><td>${fmt(x.hours)}</td><td style="font-size:11px">${x.reason==='بدون سبب مسجل'?'<span style="color:#b91c1c">— بدون سبب مسجل —</span>':pmrEsc(x.reason)}</td></tr>`).join('')}</tbody></table>`:'';
+  return `<div style="margin-top:16px"><div style="font-size:13px;font-weight:700;color:var(--c-primary);margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--c-border)">🛑 تحليل التوقف على مستوى الوردية (كل الأسباب حتى غير المفسّرة) — ${year}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${kp('ورديات تشغيل',h.prodShifts)}${kp('ورديات متوقفة',h.stopShifts,h.stopShifts?'#dc2626':'#16a34a')}${kp('توقف جزئي (ورديات)',h.partialShifts+' / '+fmt(Math.round(h.partialHours))+' س','#b45309')}${kp('إتاحة الورديات',h.avail==null?'—':Math.round(h.avail*100)+'%')}${kp('أيام توقف كامل',r.days.length,r.days.length?'#dc2626':'#16a34a')}${kp('أيام وردية واحدة متوقفة',h.oneShiftDays,h.oneShiftDays?'#dc2626':'#16a34a')}${kp('بدون سبب (ورديات)',h.byCause.nopro,h.byCause.nopro?'#dc2626':'#16a34a')}</div>
+  ${pmrBox('الورديات المتوقفة حسب السبب',pmrDonut(h.byCause,'وردية'),'الفترة: '+rg.from+' إلى '+rg.to+' — الإجازة الأسبوعية والعطلات غير محسوبة توقف')}
+  ${pmrBox('الورديات المتوقفة شهريًا (موزعة حسب السبب)',pmrStackedMonthly(monthly)+pmrLegend(PMR_STOP_KEYS,null))}
+  ${pmrBox('خريطة السنة — كل وردية (A فوق / B تحت)',pmrHeatmap(year,st)+pmrLegend(['prod','partial','off','maint','prodstop','status','manual','nopro','none'],cnt))}
   ${pmrBox('ساعات التوقف حسب السبب (كل الأسباب + بدون سبب مسجل)',pmrHBars(hItems,'س'),'المصدر: سجلات الإنتاج (ساعات التوقف في كل وردية) + أوامر الشغل. «بدون سبب مسجل» = ورديات فيها ساعات توقف ومفيش سبب مكتوب.')}
-  <div style="font-size:12px;font-weight:700;margin:10px 0 4px">كل فترات التوقف (${r.ranges.length} فترة)</div>${rangesHtml}</div>`;
+  <div style="font-size:12px;font-weight:700;margin:10px 0 4px">كل فترات توقف الورديات (${h.ranges.length} فترة · ${h.stopShifts} وردية)</div>${rangesHtml}${partHtml}</div>`;
 }
 // رسومات الصيانة والإنتاج لأي معدة
 function pmrMaintCharts(eq,year,woEval,prodEval){
@@ -12421,9 +12490,10 @@ function pmrMaintCharts(eq,year,woEval,prodEval){
 function pmrMachinesCompare(list,year){
   const rg=pmrYearRange(year), rows=list.filter(eqIsInj).map(e=>eqStopDaysCalc(e,rg.from,rg.to)).filter(r=>r.hasData);
   if(!rows.length) return '';
-  const max=Math.max(1,...rows.map(r=>r.prodDays+r.days.length));
-  const bars=rows.map(r=>{ const seg=(k,v)=>v>0?`<div title="${PMR_LBL[k]}: ${v}" style="width:${(v/max*100).toFixed(2)}%;background:${PMR_COL[k]};height:20px;${PMR_CHART_STYLE}"></div>`:''; return `<div style="display:flex;align-items:center;gap:8px;margin:6px 0"><div style="width:150px;flex:none;font-size:12px;font-weight:600">${pmrEsc(r.e.name)}</div><div style="flex:1;display:flex;border:1px solid #e5e7eb;border-radius:4px;overflow:hidden">${seg('prod',r.prodDays)}${PMR_STOP_KEYS.map(k=>seg(k,r.byCause[k])).join('')}</div><div style="width:120px;flex:none;font-size:11px">توقف <strong style="color:#dc2626">${r.days.length}</strong> يوم · إتاحة <strong>${r.avail==null?'—':Math.round(r.avail*100)+'%'}</strong></div></div>`; }).join('');
-  return `<div class="card" style="margin-bottom:20px"><div class="card-header"><h3>🛑 مقارنة ماكينات الحقن — أيام التشغيل والتوقف (${year})</h3></div><div class="card-body">${bars}${pmrLegend(['prod','maint','prodstop','status','manual','nopro'],null)}<div style="font-size:10px;color:#888;margin-top:4px">الفترة: ${rg.from} إلى ${rg.to}</div></div></div>`;
+  const max=Math.max(1,...rows.map(r=>r.sh.prodShifts+r.sh.stopShifts));
+  const bars=rows.map(r=>{ const h=r.sh; const seg=(k,v)=>v>0?`<div title="${PMR_LBL[k]}: ${v} وردية" style="width:${(v/max*100).toFixed(2)}%;background:${PMR_COL[k]};height:20px;${PMR_CHART_STYLE}"></div>`:'';
+    return `<div style="display:flex;align-items:center;gap:8px;margin:6px 0"><div style="width:150px;flex:none;font-size:12px;font-weight:600">${pmrEsc(r.e.name)}</div><div style="flex:1;display:flex;border:1px solid #e5e7eb;border-radius:4px;overflow:hidden">${seg('prod',h.prodShifts-h.partialShifts)}${seg('partial',h.partialShifts)}${PMR_STOP_KEYS.map(k=>seg(k,h.byCause[k])).join('')}</div><div style="width:170px;flex:none;font-size:11px">ورديات متوقفة <strong style="color:#dc2626">${h.stopShifts}</strong> · إتاحة <strong>${h.avail==null?'—':Math.round(h.avail*100)+'%'}</strong></div></div>`; }).join('');
+  return `<div class="card" style="margin-bottom:20px"><div class="card-header"><h3>🛑 مقارنة ماكينات الحقن — ورديات التشغيل والتوقف (${year})</h3></div><div class="card-body">${bars}${pmrLegend(['prod','partial','maint','prodstop','status','manual','nopro'],null)}<div style="font-size:10px;color:#888;margin-top:4px">الفترة: ${rg.from} إلى ${rg.to} — كل وحدة = وردية (A أو B)</div></div></div>`;
 }
 
 // ================= v24 — تركيب الصفحات والتهيئة =================
