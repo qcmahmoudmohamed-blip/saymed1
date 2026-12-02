@@ -12229,7 +12229,11 @@ function finPlCompute(from,to,basis){
   const opx=[]; addL(opx,accr?'مصاريف التوزيع (الناولون)':'مصاريف التوزيع (الناولون المدفوع)',hand);
   Object.keys(fixedCosts).forEach(item=>addL(opx,item,ms.map((_,i)=>getFixedCostValue(item,yr(i),mn(i)))));
   addL(opx,'صيانة',maint); addL(opx,'مرتبات الإدارة (من الخزينة)',adm);
-  if(accr){ addL(opx,'إهلاك الأصول (نسبة سنوية)',Z().map(()=>calcAnnualDepreciation()/12)); const sd=Z(); production.forEach(p=>put(sd,p.date,calcShotDepRecord(p))); addL(opx,'إهلاك الماكينات والاسطمبات (بالحقنة)',sd); }
+  if(accr){ addL(opx,'إهلاك الأصول (نسبة سنوية)',Z().map(()=>calcAnnualDepreciation()/12)); const sd=Z(); production.forEach(p=>put(sd,p.date,calcShotDepRecord(p))); addL(opx,'إهلاك الماكينات والاسطمبات (بالحقنة)',sd);
+    // إهلاك التأسيس (كابلات كهرباء وتجهيزات): قسط ثابت من شهر حركة الخزينة «تأسيس» على مدة العقد (افتراضي 36 شهر)
+    const sdu=Z(), SL=Math.max(1,Number(v24Cfg('setupDepMonths',36))||36);
+    treasury.forEach(t=>{ if(t.type!=='out'||t.category!=='تأسيس'||!t.date||!(+t.amount)) return; const sk=(+t.date.slice(0,4))*12+(+t.date.slice(5,7))-1; ms.forEach((m,i)=>{ const k=(+m.slice(0,4))*12+(+m.slice(5,7))-1; if(k>=sk&&k<sk+SL) sdu[i]+=(+t.amount)/SL; }); });
+    addL(opx,'إهلاك التأسيس (كابلات كهرباء وتجهيزات)',sdu); }
   addL(opx,'فوائد القروض',Z().map(()=>calcAnnualInterest()/12));
   // المخزون اليدوي (بس لما التكلفة من فواتير الشراء)
   const useStock=accr&&useLinked, st=v24Cfg('finPlStock',{})||{}, close=ms.map(m=>useStock?(+st[m]||0):0), open=ms.map((m,i)=>useStock?(i?close[i-1]:(+st[pkPlPrev(m)]||0)):0);
