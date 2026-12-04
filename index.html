@@ -9377,6 +9377,8 @@ function v24SecurityChecks(){
 GROUP_CONFIG.packaging={group:'packaging',pages:[],labels:[],tabClass:'ng-packaging-tab',headerGrad:'',color:'var(--g-packaging)'};
 const PK_SUPPLIER_CATS=['علاء موسى (كرييتف دي باك)','نيولوك برهومة','مصطفى رولات','خامات للتشغيل كوفير','نوالين كوفير','صيانة الكوفير','كهرباء الكوفير','مرتبات الكوفير','ايجار الكوفير'];
 const PK_COST_CATS=[...PK_SUPPLIER_CATS,'خامات / فيلم','مواد تعبئة','عمالة','كهرباء','صيانة وقطع غيار','إيجار / نصيب','نقل','أخرى'];
+// بنود التكلفة الفعلية = الثابتة + أي مورد اتضاف من «حسابات موردين التعبئة» (عشان دفعاته تتسجل باسمه وتظهر في حسابه)
+function pkCostCats(){ const extra=(typeof v24PsList==='function'?v24PsList():[]).filter(x=>!PK_COST_CATS.includes(x)); return [...PK_COST_CATS,...extra]; }
 const PK_FIXED_CATS=['عمالة','إيجار / نصيب','مرتبات الكوفير','ايجار الكوفير'];
 const PK_REV_CATS=['مبيعات تعبئة','أجر تشغيل لحساب الغير','أخرى'];
 const PK_STOP=['عطل ميكانيكي','عطل كهربائي','تغيير مقاس/منتج','نقص خامات','انتظار تشغيل','تنظيف وضبط','أخرى'];
@@ -9499,7 +9501,7 @@ function pkLedForm(r){
   <div class="form-row"><div class="form-group" style="flex:2"><label>البيان (إلزامي)</label><input id="pkl-desc" value="${v24Esc(r.desc)}"></div><div class="form-group"><label>مرجع/فاتورة</label><input id="pkl-ref" value="${v24Esc(r.ref||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSaveLed()">💾 حفظ</button> <button class="btn" onclick="document.getElementById('pk-form2').innerHTML=''">إلغاء</button></div>`;
 }
-function pkLedKind(sel){ const k=v24v('pkl-kind'); const cats=k==='cost'?PK_COST_CATS:PK_REV_CATS; document.getElementById('pkl-cat').innerHTML=cats.map(c=>`<option ${c===sel?'selected':''}>${c}</option>`).join(''); }
+function pkLedKind(sel){ const k=v24v('pkl-kind'); const cats=k==='cost'?pkCostCats():PK_REV_CATS; document.getElementById('pkl-cat').innerHTML=cats.map(c=>`<option ${c===sel?'selected':''}>${c}</option>`).join(''); }
 function pkNewLed(){ document.getElementById('pk-form2').innerHTML=pkLedForm(); pkLedKind(); }
 function pkEditLed(id){ const r=V24D.pkLedger.find(x=>x.id===id); if(r&&v24Can('write')){ document.getElementById('pk-form2').innerHTML=pkLedForm(r); pkLedKind(r.category); } }
 function pkSaveLed(){
@@ -9794,7 +9796,7 @@ function pkPurchView(id){
   document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
 }
 let pkPurchPaidTouched=false;
-function pkSupplierList(){ return [...new Set([...PK_SUPPLIER_CATS.filter(c=>!/كهرباء|مرتبات|ايجار|صيانة/.test(c)),...V24D.pkPurch.map(p=>p.supplier).filter(Boolean)])]; }
+function pkSupplierList(){ return [...new Set([...PK_SUPPLIER_CATS.filter(c=>!/كهرباء|مرتبات|ايجار|صيانة/.test(c)),...(typeof v24PsList==='function'?v24PsList():[]),...V24D.pkPurch.map(p=>p.supplier).filter(Boolean)])]; }
 function pkPurchForm(r){
   r=r||{date:today(),supplier:'',invNo:'',lines:[{itemId:'',qty:'',price:''}],paid:'',ledger:true,note:''};
   pkPurchPaidTouched=!!r.id;
@@ -9805,14 +9807,14 @@ function pkPurchForm(r){
   <div style="overflow:auto"><table class="v24-table" id="pkp-lines"><thead><tr><th style="min-width:240px">الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th><th></th></tr></thead><tbody>${r.lines.map(l=>pkPurchLine(l)).join('')}</tbody></table></div>
   <button class="btn" style="margin:6px 0" onclick="pkPurchAddLine()">➕ بند</button>
   <div class="form-row"><div class="form-group"><label>إجمالي الفاتورة</label><input id="pkp-total" readonly value="0"></div><div class="form-group"><label>المدفوع (نقدي)</label><input id="pkp-paid" type="number" min="0" step="0.01" value="${r.paid===undefined?'':r.paid}" oninput="pkPurchPaidTouched=true"></div>
-  <div class="form-group"><label>سجّل المدفوع في خزنة الكوفير</label><select id="pkp-led"><option value="1" ${r.ledger!==false?'selected':''}>نعم — مصروف</option><option value="0" ${r.ledger===false?'selected':''}>لا</option></select></div><div class="form-group"><label>بند الخزنة</label><select id="pkp-cat">${PK_COST_CATS.map(c=>`<option ${c===cat?'selected':''}>${v24Esc(c)}</option>`).join('')}</select></div></div>
+  <div class="form-group"><label>سجّل المدفوع في خزنة الكوفير</label><select id="pkp-led"><option value="1" ${r.ledger!==false?'selected':''}>نعم — مصروف</option><option value="0" ${r.ledger===false?'selected':''}>لا</option></select></div><div class="form-group"><label>بند الخزنة</label><select id="pkp-cat">${[...pkCostCats(),...(cat&&!pkCostCats().includes(cat)?[cat]:[])].map(c=>`<option ${c===cat?'selected':''}>${v24Esc(c)}</option>`).join('')}</select></div></div>
   <div class="form-row"><div class="form-group" style="flex:3"><label>ملاحظة</label><input id="pkp-note" value="${v24Esc(r.note||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSavePurch()">💾 حفظ الفاتورة وإضافة الأصناف للمخزن</button> <button class="btn" onclick="document.getElementById('pkp-form').innerHTML=''">إلغاء</button></div>`;
 }
 function pkPurchLine(l){ const it=pkItemById(l.itemId); return `<tr><td><input list="pkp-dl" class="pkl-item" style="width:100%" value="${v24Esc(it?it.name:'')}" onchange="pkPurchLineItem(this)"></td><td><input type="number" min="0" step="0.01" class="pkl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkPurchCalc()"></td><td><input type="number" min="0" step="0.01" class="pkl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkPurchCalc()"></td><td class="pkl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkPurchCalc()">✖</button></td></tr>`; }
 function pkPurchAddLine(){ document.querySelector('#pkp-lines tbody').insertAdjacentHTML('beforeend',pkPurchLine({})); }
 function pkPurchLineItem(inp){ const it=V24D.pkItems.find(i=>i.name===inp.value.trim()); if(!it) return; const tr=inp.closest('tr'); const p=tr.querySelector('.pkl-price'); if(!p.value&&it.cost) p.value=it.cost; pkPurchCalc(); }
-function pkPurchSupplierChanged(){ const s=v24v('pkp-supplier').trim(); const c=document.getElementById('pkp-cat'); if(c&&PK_COST_CATS.includes(s)) c.value=s; }
+function pkPurchSupplierChanged(){ const s=v24v('pkp-supplier').trim(); const c=document.getElementById('pkp-cat'); if(c&&pkCostCats().includes(s)) c.value=s; }
 function pkPurchCalc(){
   let t=0; document.querySelectorAll('#pkp-lines tbody tr').forEach(tr=>{ const q=pkN(tr.querySelector('.pkl-qty').value), p=pkN(tr.querySelector('.pkl-price').value); const x=Math.round(q*p*100)/100; tr.querySelector('.pkl-tot').textContent=pkF(x,2); t+=x; });
   t=Math.round(t*100)/100; document.getElementById('pkp-total').value=t; if(!pkPurchPaidTouched) document.getElementById('pkp-paid').value=t;
