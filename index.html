@@ -1665,6 +1665,7 @@ tr:hover td{background:#fafaf8}
   <h3>⚙️ الرصيد الافتتاحي للخزينة</h3>
   <div class="form-group"><label>تاريخ الرصيد الافتتاحي</label><input type="date" id="tres-opening-date"></div>
   <div class="form-group"><label>الرصيد الافتتاحي (ج.م)</label><input type="number" id="tres-opening" min="0" step="0.01" placeholder="0"></div>
+  <div class="form-group"><label>تجاهل أي حركة قبل تاريخ <span style="color:var(--c-muted)">(اختياري)</span></label><input type="date" id="tres-exclude-before"><div style="font-size:11px;color:var(--c-muted);margin-top:4px">الحركات قبل التاريخ ده (زي تحصيلات العملاء القديمة اللي اتسجلت لكشوف الحسابات) ما بتدخلش في رصيد الخزينة، لكن بتفضل ظاهرة في كشف حساب العميل.</div></div>
   <div class="modal-footer">
     <button class="btn" onclick="closeModal('modal-treasury-settings')">إلغاء</button>
     <button class="btn btn-primary" onclick="saveTreasurySettings()">💾 حفظ</button>
@@ -5942,12 +5943,14 @@ function saveTreasuryEntry(){
 function openTreasurySettingsModal(){
   document.getElementById('tres-opening-date').value=treasurySettings.openingDate||today();
   document.getElementById('tres-opening').value=treasurySettings.opening||0;
+  document.getElementById('tres-exclude-before').value=treasurySettings.excludeBefore||'';
   openModal('modal-treasury-settings');
 }
 function saveTreasurySettings(){
   treasurySettings={
     opening: parseFloat(document.getElementById('tres-opening').value)||0,
-    openingDate: document.getElementById('tres-opening-date').value||''
+    openingDate: document.getElementById('tres-opening-date').value||'',
+    excludeBefore: document.getElementById('tres-exclude-before').value||''
   };
   saveAll();
   closeModal('modal-treasury-settings');
@@ -5959,6 +5962,7 @@ function getTreasuryLedger(){
   payments.forEach(p=>entries.push({id:p.id, sourceType:'payment', date:p.date||'', type:'in', category:'تحصيل من عميل', party:p.client||'', desc:p.notes||'', amount:p.amount||0, method:p.method||'', ref:p.ref||''}));
   supplierPayments.forEach(p=>entries.push({id:p.id, sourceType:'supplierPayment', date:p.date||'', type:'out', category:'سند دفع لمورد', party:p.supplier||'', desc:p.notes||'', amount:p.amount||0, method:p.method||'', ref:p.ref||''}));
   treasury.forEach(t=>entries.push({id:t.id, sourceType:'treasury', date:t.date||'', type:t.type, category:t.category||'', party:t.subcategory||'', desc:t.desc||'', amount:t.amount||0, method:t.method||'', ref:t.ref||''}));
+  const xb=treasurySettings.excludeBefore||''; if(xb){ for(let k=entries.length-1;k>=0;k--) if(entries[k].date&&entries[k].date<xb) entries.splice(k,1); }
   entries.sort((a,b)=>(a.date||'').localeCompare(b.date||'') || (a.id-b.id));
   let running=treasurySettings.opening||0;
   entries.forEach(e=>{ running += (e.type==='in'?e.amount:-e.amount); e.running=running; });
@@ -6477,12 +6481,13 @@ function renderFinancials(){
   const {label} = finGetPeriodMonths();
 
   // KPI bar
-  const profitColor = f.netProfit>=0?'var(--c-success)':'var(--c-danger)';
+  const P=f.plSel, kSales=P?P.sum(P.rev):f.salesTotal, kCost=P?P.sum(P.cogs)+P.sum(P.opexTot):(f.cogs+f.handlingCost+f.totalOpex), kNet=P?P.sum(P.net):f.netProfit, kMargin=kSales>0?kNet/kSales:0;
+  const profitColor = kNet>=0?'var(--c-success)':'var(--c-danger)';
   document.getElementById('fin-kpi-bar').innerHTML=`
-    <div class="metric"><div class="label">إجمالي المبيعات</div><div class="value" style="color:var(--c-success)">${fmt(Math.round(f.salesTotal))}</div><div class="sub">ج.م</div></div>
-    <div class="metric"><div class="label">إجمالي التكاليف</div><div class="value" style="color:var(--c-danger)">${fmt(Math.round(f.cogs+f.handlingCost+f.totalOpex))}</div><div class="sub">ج.م</div></div>
-    <div class="metric"><div class="label">صافي الربح / الخسارة</div><div class="value" style="color:${profitColor}">${fmt(Math.round(f.netProfit))}</div><div class="sub">ج.م</div></div>
-    <div class="metric"><div class="label">هامش الربح الصافي</div><div class="value" style="color:${profitColor}">${Math.round(f.netMargin*100)}%</div><div class="sub">من المبيعات</div></div>
+    <div class="metric"><div class="label">${P&&P.basis==='cash'?'إجمالي التحصيلات':'إجمالي المبيعات'}</div><div class="value" style="color:var(--c-success)">${fmt(Math.round(kSales))}</div><div class="sub">ج.م</div></div>
+    <div class="metric"><div class="label">إجمالي التكاليف</div><div class="value" style="color:var(--c-danger)">${fmt(Math.round(kCost))}</div><div class="sub">ج.م</div></div>
+    <div class="metric"><div class="label">صافي الربح / الخسارة</div><div class="value" style="color:${profitColor}">${fmt(Math.round(kNet))}</div><div class="sub">ج.م</div></div>
+    <div class="metric"><div class="label">هامش الربح الصافي</div><div class="value" style="color:${profitColor}">${Math.round(kMargin*100)}%</div><div class="sub">من ${P&&P.basis==='cash'?'التحصيلات':'المبيعات'}</div></div>
     <div class="metric"><div class="label">التدفق النقدي الصافي</div><div class="value" style="color:${f.netCashFlow>=0?'var(--c-success)':'var(--c-danger)'}">${fmt(Math.round(f.netCashFlow))}</div><div class="sub">ج.م</div></div>
   `;
 
@@ -6597,18 +6602,35 @@ function renderPL(f, label){
 }
 
 // ---- Balance Sheet ----
+// ---- ميزانية مجمّعة: الحقن + التعبئة والتغليف (الشركة اتشترت بأصولها) — مأخوذة من بيانات موديول التعبئة نفسه ----
+function pkConsolidate(f){
+  if(finSettings&&finSettings.consolidate===false) return null;
+  try{
+    const st=pkAllStats(); const stock=(V24D.pkItems||[]).reduce((t,i)=>t+((st[i.id]&&st[i.id].val)||0),0);
+    const cash=(V24D.pkLedger||[]).reduce((t,l)=>t+(l.kind==='revenue'?1:-1)*(+l.amount||0),0)+(V24D.pkAcct||[]).filter(a=>a.kind==='receipt'||a.kind==='sale_cash').reduce((t,a)=>t+(+a.amount||0),0);
+    const ar=pkCustomers().reduce((t,c)=>t+Math.max(0,pkSICustBalance(c)),0);
+    const ap=v24PsList().reduce((t,sp)=>t+Math.max(0,v24PsRows(sp).bal),0);
+    let profit=0; const ids=(f.months||[]).map(m=>MONTHS_AR.indexOf(m)).filter(i=>i>=0);
+    if(ids.length){ const y=String(f.year); const R=pkPlCompute(y+'-'+String(Math.min(...ids)+1).padStart(2,'0'),y+'-'+String(Math.max(...ids)+1).padStart(2,'0'),'accrual'); profit=R.sum(R.net); }
+    return {cash,ar,stock,ap,profit};
+  }catch(e){ console.warn('pkConsolidate',e); return null; }
+}
+function finToggleConsol(on){ finSettings.consolidate=!!on; DB.save('finSettings',finSettings); renderFinancials(); }
 function renderBS(f, label){
   const row=(name,val,indent,bold,color)=>`
     <tr><td style="padding-right:${indent?32:8}px;font-size:${bold?'13':'12'}px;${bold?'font-weight:700':'color:var(--c-muted)'}">${name}</td>
     <td style="text-align:left;font-weight:${bold?700:400};color:${color||'inherit'};font-size:${bold?'13':'12'}px">${val!==null?fmt(Math.round(val))+' ج.م':''}</td></tr>`;
   const sectionHd=(title)=>`<tr><td colspan="2" style="font-size:11px;font-weight:700;color:var(--c-muted);padding:8px 8px 4px;background:var(--c-bg)">${title}</td></tr>`;
 
-  const totalEquity = f.paidCapital + f.retainedEarnings + f.netProfit;
-  const checkFigure = f.totalLiabilities + totalEquity;
+  const PK=pkConsolidate(f), X=PK||{cash:0,ar:0,stock:0,ap:0,profit:0};
+  const tca=f.totalCurrentAssets+X.cash+X.ar+X.stock, ta=f.totalAssets+X.cash+X.ar+X.stock, ap=f.accountsPayable+X.ap, tl=f.totalLiabilities+X.ap;
+  const totalEquity = f.paidCapital + f.retainedEarnings + f.netProfit + X.profit;
+  const checkFigure = tl + totalEquity;
 
   document.getElementById('fin-bs-body').innerHTML=`
   <div id="fin-bs-print">
-    <div style="font-size:15px;font-weight:700;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid var(--c-primary)">⚖️ الميزانية العمومية — ${label}</div>
+    <div style="font-size:15px;font-weight:700;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid var(--c-primary)">⚖️ الميزانية العمومية — ${label}${PK?' <span style="font-size:12px;font-weight:400;color:var(--c-muted)">(مجمّعة: الحقن + التعبئة والتغليف)</span>':''}</div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:10px"><input type="checkbox" ${PK?'checked':''} onchange="finToggleConsol(this.checked)"> تجميع التعبئة والتغليف مع الحقن (نقدية خزنة الكوفير + عملاء + مخزن + موردين + ربح التعبئة)</label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
 
       <!-- الأصول -->
@@ -6620,7 +6642,9 @@ function renderBS(f, label){
             ${row('النقدية وما في حكمها (تقديري)',f.estCash,true,false,'var(--c-success)')}
             ${row('ذمم مدينة — مستحق من عملاء',f.accountsReceivable,true,false)}
             ${row('مخزون المنتج التام (تقريبي)',f.invValueFin,true,false)}
-            ${row('إجمالي الأصول المتداولة',f.totalCurrentAssets,false,true)}
+            ${f.supplierAdvances>0?row('دفعات مقدمة / أرصدة مدينة لدى موردين الحقن ('+(f.apAdvList||[]).map(x=>x.n).join('، ')+')',f.supplierAdvances,true,false):''}
+            ${PK?row('نقدية خزنة الكوفير (تعبئة)',X.cash,true,false,'var(--c-success)')+row('ذمم مدينة — عملاء التعبئة',X.ar,true,false)+row('مخزن التعبئة (متوسط التكلفة)',X.stock,true,false):''}
+            ${row('إجمالي الأصول المتداولة',tca,false,true)}
             ${sectionHd('ثانياً: الأصول الثابتة')}
             ${f.fixedAssetsList.map(a=>row(
               `${a.name} (${a.category})`,
@@ -6630,7 +6654,7 @@ function renderBS(f, label){
             ${f.fixedAssetsList.length?row('(-) مجمّع الاستهلاك',-f.accumulatedDep,true,false,'var(--c-danger)'):''}
             ${row('صافي الأصول الثابتة',f.fixedAssetsNet,false,true)}
             ${sectionHd('')}
-            ${row('إجمالي الأصول',f.totalAssets,false,true,'var(--c-primary)')}
+            ${row('إجمالي الأصول',ta,false,true,'var(--c-primary)')}
           </tbody></table>
         </div>
       </div>
@@ -6641,17 +6665,20 @@ function renderBS(f, label){
         <div class="card-body" style="padding:0">
           <table style="width:100%"><tbody>
             ${sectionHd('أولاً: الخصوم المتداولة')}
-            ${row('ذمم دائنة — مستحق لموردين',f.accountsPayable,true,false,'var(--c-danger)')}
-            ${row('إجمالي الخصوم المتداولة',f.accountsPayable,false,true,'var(--c-danger)')}
+            ${row('ذمم دائنة — مستحق لموردين الحقن',f.accountsPayable,true,false,'var(--c-danger)')}
+            ${(f.apList||[]).map(x=>row('↳ '+x.n,x.b,true,false)).join('')}
+            ${PK?row('ذمم دائنة — موردين التعبئة',X.ap,true,false,'var(--c-danger)'):''}
+            ${row('إجمالي الخصوم المتداولة',ap,false,true,'var(--c-danger)')}
             ${sectionHd('ثانياً: الخصوم طويلة الأجل')}
             ${f.loansList.map(l=>row(`${l.name||'قرض'} (${l.interestRate||0}%)`,l.remaining||0,true,false,'var(--c-danger)')).join('')}
             ${row('إجمالي القروض',f.totalLoans,false,true,'var(--c-danger)')}
             ${sectionHd('إجمالي الخصوم')}
-            ${row('إجمالي الخصوم',f.totalLiabilities,false,true,'var(--c-danger)')}
+            ${row('إجمالي الخصوم',tl,false,true,'var(--c-danger)')}
             ${sectionHd('ثالثاً: حقوق الملكية')}
             ${row('رأس المال المدفوع',f.paidCapital,true,false,'var(--c-success)')}
             ${row('الأرباح المحتجزة (سنوات سابقة)',f.retainedEarnings,true,false,'var(--c-success)')}
-            ${row(`صافي ربح / خسارة الفترة`,f.netProfit,true,false,f.netProfit>=0?'var(--c-success)':'var(--c-danger)')}
+            ${row(PK?`صافي ربح / خسارة الفترة — الحقن (استحقاق، من القائمة الشهرية)`:`صافي ربح / خسارة الفترة (استحقاق، من القائمة الشهرية)`,f.netProfit,true,false,f.netProfit>=0?'var(--c-success)':'var(--c-danger)')}
+            ${PK?row('صافي ربح / خسارة الفترة — التعبئة والتغليف',X.profit,true,false,X.profit>=0?'var(--c-success)':'var(--c-danger)'):''}
             ${row('إجمالي حقوق الملكية',totalEquity,false,true,totalEquity>=0?'var(--c-success)':'var(--c-danger)')}
             ${sectionHd('')}
             ${row('إجمالي الخصوم + حقوق الملكية',checkFigure,false,true,'var(--c-primary)')}
@@ -6659,9 +6686,9 @@ function renderBS(f, label){
         </div>
       </div>
     </div>
-    <div style="display:flex;gap:8px;margin-top:12px;align-items:center;padding:10px 14px;border-radius:var(--r);background:${Math.abs(f.totalAssets-checkFigure)<1?'#f0fdf4':'#fff8f0'};border:1px solid ${Math.abs(f.totalAssets-checkFigure)<1?'#86efac':'#f59e0b'}">
-      <span style="font-size:13px">${Math.abs(f.totalAssets-checkFigure)<1?'✅ الميزانية متوازنة':'⚠️ الميزانية غير متوازنة — الفرق: '+fmt(Math.abs(Math.round(f.totalAssets-checkFigure)))+' ج.م'}</span>
-      <span style="font-size:11px;color:var(--c-muted)">| إجمالي أصول: ${fmt(Math.round(f.totalAssets))} | إجمالي خصوم + ملكية: ${fmt(Math.round(checkFigure))}</span>
+    <div style="display:flex;gap:8px;margin-top:12px;align-items:center;padding:10px 14px;border-radius:var(--r);background:${Math.abs(ta-checkFigure)<1?'#f0fdf4':'#fff8f0'};border:1px solid ${Math.abs(ta-checkFigure)<1?'#86efac':'#f59e0b'}">
+      <span style="font-size:13px">${Math.abs(ta-checkFigure)<1?'✅ الميزانية متوازنة':'⚠️ الميزانية غير متوازنة — الفرق: '+fmt(Math.abs(Math.round(ta-checkFigure)))+' ج.م'}</span>
+      <span style="font-size:11px;color:var(--c-muted)">| إجمالي أصول: ${fmt(Math.round(ta))} | إجمالي خصوم + ملكية: ${fmt(Math.round(checkFigure))}</span>
     </div>
     <div style="font-size:11px;color:var(--c-muted);margin-top:8px;padding:8px 12px;background:var(--c-bg);border-radius:var(--r)">
       ⚠️ النقدية والأصول المتداولة تقديرية بناءً على البيانات المسجلة. يُنصح بمراجعة محاسب قانوني للميزانية الرسمية.
@@ -8537,6 +8564,7 @@ function v24ToggleCheque(){ const w=document.getElementById('tre-cheque-wrap'); 
     supplierPayments.forEach(p=>E.push({id:p.id,sourceType:'supplierPayment',rec:p,date:p.date||'',type:'out',category:'سند دفع لمورد',party:p.supplier||'',desc:p.notes||'',amount:p.amount||0,method:p.method||'',ref:p.ref||''}));
     treasury.forEach(t=>E.push({id:t.id,sourceType:'treasury',rec:t,date:t.date||'',type:t.type,category:t.category||'',party:t.party||t.contractor||t.subcategory||'',desc:t.desc||'',amount:t.amount||0,method:t.method||'',ref:t.ref||''}));
     E.forEach(e=>{ const r=e.rec; e.company=r.company||'حقن (سايمد)'; e.voucherNo=r.voucherNo||''; e.chequeStatus=r.chequeStatus||''; e.dueDate=r.dueDate||''; e.attachUrl=r.attachUrl||''; e.needsApproval=!!r.needsApproval&&!r.approvedBy; e.approvedBy=r.approvedBy||''; e.isOwner=V24_OWNER_CATS.includes(e.category); });
+    const xb=treasurySettings.excludeBefore||''; if(xb){ for(let k=E.length-1;k>=0;k--) if(E[k].date&&E[k].date<xb) E.splice(k,1); }
     E.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.id-b.id));
     let run=treasurySettings.opening||0;
     E.forEach(e=>{ run+=(e.type==='in'?e.amount:-e.amount); e.running=run; });
@@ -9167,6 +9195,45 @@ function v24CostResetOv(){
   };
 })();
 
+// ===== قائمة الأرباح والخسائر الشهرية = المرجع لكل القوائم المالية =====
+// صافي ربح الفترة (للميزانية وحقوق الملكية) = الاستحقاق من القائمة الشهرية دايمًا. قائمة الدخل والمؤشرات بتمشي على الأساس المختار (استحقاق / نقدي).
+(function(){
+  const _cf3=calcFinancials;
+  calcFinancials=function(){
+    const f=_cf3.apply(this,arguments);
+    // ذمم الموردين مورد مورد: المستحق = مجموع الأرصدة الدائنة، وأي مورد مدفوع له أكتر من فواتيره بيظهر دفعة مقدمة (أصل) مش بيخصم من مستحقات موردين تانيين
+    try{
+      const sb=getAllSuppliers().map(n=>({n,b:Math.round(getSupplierBalance(n).balance*100)/100}));
+      f.apList=sb.filter(x=>x.b>0.5).sort((a,b)=>b.b-a.b); f.apAdvList=sb.filter(x=>x.b<-0.5);
+      const owed=f.apList.reduce((t,x)=>t+x.b,0), adv=-f.apAdvList.reduce((t,x)=>t+x.b,0);
+      f.supplierAdvances=adv; f.totalCurrentAssets+=adv; f.totalAssets+=adv;
+      f.accountsPayable=owed; f.totalLiabilities=owed+f.totalLoans;
+    }catch(e){ console.warn('supplier AP',e); }
+    try{
+      const ids=(f.months||[]).map(m=>MONTHS_AR.indexOf(m)).filter(i=>i>=0);
+      if(ids.length){
+        const y=String(f.year), from=y+'-'+String(Math.min(...ids)+1).padStart(2,'0'), to=y+'-'+String(Math.max(...ids)+1).padStart(2,'0');
+        const A=finPlCompute(from,to,'accrual'); f.plAccr=A;
+        f.plSel=(finSettings&&finSettings.plBasis==='cash')?finPlCompute(from,to,'cash'):A;
+        f.netProfit=A.sum(A.net); const rv=A.sum(A.rev); f.netMargin=rv>0?f.netProfit/rv:0;
+      }
+    }catch(e){ console.warn('finPl link',e); }
+    return f;
+  };
+  const _renderPL0=renderPL;
+  renderPL=function(f,label){
+    const R=f.plSel, el=document.getElementById('fin-pl-body'); if(!R||!el) return _renderPL0(f,label);
+    const accr=R.basis==='accrual';
+    el.innerHTML=`<div id="fin-pl-print">
+      <div style="font-size:15px;font-weight:700;margin-bottom:12px;padding-bottom:8px;border-bottom:2px solid var(--c-primary)">📈 قائمة الأرباح والخسائر — ${label} <span style="font-size:12px;font-weight:400;color:var(--c-muted)">(${accr?'أساس الاستحقاق':'الأساس النقدي'})</span></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-bottom:10px">الأساس: <select onchange="finSetBasis(this.value)"><option value="accrual" ${accr?'selected':''}>الاستحقاق</option><option value="cash" ${accr?'':'selected'}>النقدي</option></select></label>
+      <div style="overflow:auto">${finPlTable(R,false)}</div>
+      <div style="font-size:11px;color:var(--c-muted);margin-top:8px;padding:8px 12px;background:var(--c-bg);border-radius:var(--r)">${accr?'الإيراد = فواتير البيع بتاريخها، والتكاليف بالاستحقاق (الإهلاك والفوائد مقسمين على 12 شهر، وإهلاك التأسيس على مدة العقد).':'الإيراد = تحصيلات العملاء، والموردين = سندات الدفع الفعلية، والباقي بالاستحقاق. الميزانية دايمًا بتاخد صافي الربح بالاستحقاق.'} لإدخال مخزون آخر المدة افتح «قائمة الأرباح والخسائر (شهرية)».</div>
+    </div>`;
+  };
+})();
+function finSetBasis(v){ finSettings.plBasis=(v==='cash'?'cash':'accrual'); DB.save('finSettings',finSettings); renderFinancials(); }
+
 // ================= v24 — تشغيل: ناولون، نقطة تعادل، موثوقية، جرد، لوحة =================
 const v24Sum=(a,f)=>a.reduce((s,x)=>s+(f(x)||0),0);
 const v24YM=d=>(d||'').slice(0,7);
@@ -9788,12 +9855,13 @@ function pkRenderPurch(){
   const tot=list.reduce((t,p)=>t+pkN(p.total),0), paid=list.reduce((t,p)=>t+pkN(p.paid),0);
   document.getElementById('pkp-kpis').innerHTML=[['عدد الفواتير',list.length],['إجمالي المشتريات',pkF(tot)],['المدفوع',pkF(paid)],['المتبقي على الكوفير (آجل)',pkF(tot-paid)]].map(x=>`<div class="v24-kpi"><div class="l">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
   const w=v24Can('write');
-  document.getElementById('pkp-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>المورد</th><th>رقم الفاتورة</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>`<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.supplier)}</td><td>${v24Esc(p.invNo||'')}</td><td>${p.lines.length}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${pkN(p.total)-pkN(p.paid)>0.005?`<b style="color:#b26a00">${pkF(pkN(p.total)-pkN(p.paid),2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchView(${p.id})">👁</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkPurchDel(${p.id})">🗑</button></td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center;color:#888;padding:16px">لا توجد فواتير شراء</td></tr>'}</tbody></table>`;
+  document.getElementById('pkp-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>المورد</th><th>رقم الفاتورة</th><th>الأصناف</th><th>الدفع</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>`<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.supplier)}</td><td>${v24Esc(p.invNo||'')}</td><td>${p.lines.length}</td><td>${pkPayLbl(p)}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${pkN(p.total)-pkN(p.paid)>0.005?`<b style="color:#b26a00">${pkF(pkN(p.total)-pkN(p.paid),2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchView(${p.id})">👁</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkPurchDel(${p.id})">🗑</button></td></tr>`).join('')||'<tr><td colspan="9" style="text-align:center;color:#888;padding:16px">لا توجد فواتير شراء</td></tr>'}</tbody></table>`;
   const b=document.getElementById('pkp-add'); if(b) b.style.display=w?'':'none';
 }
+function pkPayLbl(p){ const t=pkN(p.total), d=pkN(p.paid); const m=d>=t-0.005&&t>0?'cash':(d>0?'partial':'credit'); return ({cash:'<span style="color:#1a7f37">كاش</span>',partial:'<span style="color:#8a6d00">جزئي</span>',credit:'<span style="color:#b26a00">آجل</span>'})[m]; }
 function pkPurchView(id){
   const p=V24D.pkPurch.find(x=>x.id===id); if(!p) return;
-  document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
+  document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table><div style="margin-top:6px;font-size:12px">طريقة الدفع: <b>${pkPayLbl(p)}</b> — المدفوع ${pkF(p.paid,2)} — المتبقي ${pkF(pkN(p.total)-pkN(p.paid),2)}</div>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
 }
 let pkPurchPaidTouched=false;
 function pkSupplierList(){ return [...new Set([...PK_SUPPLIER_CATS.filter(c=>!/كهرباء|مرتبات|ايجار|صيانة/.test(c)),...(typeof v24PsList==='function'?v24PsList():[]),...V24D.pkPurch.map(p=>p.supplier).filter(Boolean)])]; }
@@ -9801,13 +9869,15 @@ function pkPurchForm(r){
   r=r||{date:today(),supplier:'',invNo:'',lines:[{itemId:'',qty:'',price:''}],paid:'',ledger:true,note:''};
   pkPurchPaidTouched=!!r.id;
   const cat=r.ledgerCat||'مواد تعبئة';
+  const mode=r.payMode||(r.id?(pkN(r.paid)>=pkN(r.total)-0.005&&pkN(r.total)>0?'cash':(pkN(r.paid)>0?'partial':'credit')):'cash');
   return `<div class="v24-card"><b>${r.id?'تعديل فاتورة شراء':'فاتورة شراء جديدة'}</b><input type="hidden" id="pkp-id" value="${r.id||''}">
   <datalist id="pkp-dl">${V24D.pkItems.map(i=>`<option value="${v24Esc(i.name)}">`).join('')}</datalist><datalist id="pkp-sup">${pkSupplierList().map(s=>`<option value="${v24Esc(s)}">`).join('')}</datalist>
   <div class="form-row"><div class="form-group"><label>التاريخ</label><input type="date" id="pkp-date" value="${r.date}"></div><div class="form-group" style="flex:2"><label>المورد</label><input id="pkp-supplier" list="pkp-sup" value="${v24Esc(r.supplier)}" onchange="pkPurchSupplierChanged()"></div><div class="form-group"><label>رقم الفاتورة</label><input id="pkp-inv" value="${v24Esc(r.invNo||'')}"></div></div>
   <div style="overflow:auto"><table class="v24-table" id="pkp-lines"><thead><tr><th style="min-width:240px">الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th><th></th></tr></thead><tbody>${r.lines.map(l=>pkPurchLine(l)).join('')}</tbody></table></div>
   <button class="btn" style="margin:6px 0" onclick="pkPurchAddLine()">➕ بند</button>
-  <div class="form-row"><div class="form-group"><label>إجمالي الفاتورة</label><input id="pkp-total" readonly value="0"></div><div class="form-group"><label>المدفوع (نقدي)</label><input id="pkp-paid" type="number" min="0" step="0.01" value="${r.paid===undefined?'':r.paid}" oninput="pkPurchPaidTouched=true"></div>
-  <div class="form-group"><label>سجّل المدفوع في خزنة الكوفير</label><select id="pkp-led"><option value="1" ${r.ledger!==false?'selected':''}>نعم — مصروف</option><option value="0" ${r.ledger===false?'selected':''}>لا</option></select></div><div class="form-group"><label>بند الخزنة</label><select id="pkp-cat">${[...pkCostCats(),...(cat&&!pkCostCats().includes(cat)?[cat]:[])].map(c=>`<option ${c===cat?'selected':''}>${v24Esc(c)}</option>`).join('')}</select></div></div>
+  <div class="form-row"><div class="form-group"><label>طريقة الدفع</label><select id="pkp-mode" onchange="pkPurchMode()"><option value="credit" ${mode==='credit'?'selected':''}>آجل (على الكوفير للمورد)</option><option value="cash" ${mode==='cash'?'selected':''}>كاش (مدفوع بالكامل)</option><option value="partial" ${mode==='partial'?'selected':''}>مدفوع جزئي</option></select></div><div class="form-group"><label>إجمالي الفاتورة</label><input id="pkp-total" readonly value="0"></div><div class="form-group"><label>المدفوع</label><input id="pkp-paid" type="number" min="0" step="0.01" value="${r.paid===undefined||r.paid===0?'':r.paid}" oninput="pkPurchCalc()"></div><div class="form-group"><label>المتبقي (آجل)</label><input id="pkp-rem" readonly value="0"></div></div>
+  <div class="form-row">
+  <div class="form-group"><label>سجّل المدفوع في خزنة الكوفير</label><select id="pkp-led"><option value="1" ${r.ledger!==false?'selected':''}>نعم — مصروف</option><option value="0" ${r.ledger===false?'selected':''}>لا</option></select></div><div class="form-group"><label>بند الخزنة (بيتحدد تلقائيًا باسم المورد)</label><select id="pkp-cat">${[...pkCostCats(),...(cat&&!pkCostCats().includes(cat)?[cat]:[])].map(c=>`<option ${c===cat?'selected':''}>${v24Esc(c)}</option>`).join('')}</select></div></div>
   <div class="form-row"><div class="form-group" style="flex:3"><label>ملاحظة</label><input id="pkp-note" value="${v24Esc(r.note||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSavePurch()">💾 حفظ الفاتورة وإضافة الأصناف للمخزن</button> <button class="btn" onclick="document.getElementById('pkp-form').innerHTML=''">إلغاء</button></div>`;
 }
@@ -9817,10 +9887,19 @@ function pkPurchLineItem(inp){ const it=V24D.pkItems.find(i=>i.name===inp.value.
 function pkPurchSupplierChanged(){ const s=v24v('pkp-supplier').trim(); const c=document.getElementById('pkp-cat'); if(c&&pkCostCats().includes(s)) c.value=s; }
 function pkPurchCalc(){
   let t=0; document.querySelectorAll('#pkp-lines tbody tr').forEach(tr=>{ const q=pkN(tr.querySelector('.pkl-qty').value), p=pkN(tr.querySelector('.pkl-price').value); const x=Math.round(q*p*100)/100; tr.querySelector('.pkl-tot').textContent=pkF(x,2); t+=x; });
-  t=Math.round(t*100)/100; document.getElementById('pkp-total').value=t; if(!pkPurchPaidTouched) document.getElementById('pkp-paid').value=t;
+  t=Math.round(t*100)/100; document.getElementById('pkp-total').value=t;
+  if((v24v('pkp-mode')||'cash')==='cash') document.getElementById('pkp-paid').value=t;
+  const rm=document.getElementById('pkp-rem'); if(rm) rm.value=Math.round((t-pkN(v24v('pkp-paid')))*100)/100;
 }
-function pkPurchNew(){ document.getElementById('pkp-form').innerHTML=pkPurchForm(); pkPurchCalc(); }
-function pkPurchEdit(id){ const p=V24D.pkPurch.find(x=>x.id===id); if(!p||!v24Can('write')) return; document.getElementById('pkp-form').innerHTML=pkPurchForm({...p,ledger:!!p.ledgerId,ledgerCat:p.ledgerCat}); pkPurchCalc(); document.getElementById('pkp-form').scrollIntoView({behavior:'smooth',block:'nearest'}); }
+// طريقة الدفع: آجل = مفيش مدفوع ولا قيد خزنة | كاش = المبلغ كله + قيد خزنة | جزئي = مبلغ تكتبه + قيد خزنة
+function pkPurchMode(){
+  const mode=v24v('pkp-mode')||'cash', paid=document.getElementById('pkp-paid'), led=document.getElementById('pkp-led'); if(!paid) return;
+  paid.readOnly=(mode!=='partial'); if(mode==='credit') paid.value='';
+  if(led){ led.disabled=(mode==='credit'); if(mode!=='credit'&&!document.getElementById('pkp-id').value) led.value='1'; }
+  pkPurchCalc();
+}
+function pkPurchNew(){ document.getElementById('pkp-form').innerHTML=pkPurchForm(); pkPurchMode(); }
+function pkPurchEdit(id){ const p=V24D.pkPurch.find(x=>x.id===id); if(!p||!v24Can('write')) return; document.getElementById('pkp-form').innerHTML=pkPurchForm({...p,ledger:!!p.ledgerId,ledgerCat:p.ledgerCat}); pkPurchMode(); document.getElementById('pkp-form').scrollIntoView({behavior:'smooth',block:'nearest'}); }
 function pkPurchClean(pid){
   V24D.pkStock=V24D.pkStock.filter(m=>m.purchId!==pid); V24D.pkLedger=V24D.pkLedger.filter(l=>l.purchId!==pid);
 }
@@ -9835,13 +9914,22 @@ function pkSavePurch(){
     lines.push({itemId:it.id,qty,price});
   });
   if(bad){alert(bad);return;} if(!lines.length){alert('أضف بندًا واحدًا على الأقل');return;}
-  const total=Math.round(lines.reduce((t,l)=>t+l.qty*l.price,0)*100)/100, paid=pkN(v24v('pkp-paid'));
-  if(paid<0||paid>total+0.005){alert('المدفوع لا يمكن أن يكون سالبًا أو أكبر من إجمالي الفاتورة');return;}
+  const total=Math.round(lines.reduce((t,l)=>t+l.qty*l.price,0)*100)/100, mode=v24v('pkp-mode')||'cash';
+  const paid=mode==='cash'?total:(mode==='partial'?Math.round(pkN(v24v('pkp-paid'))*100)/100:0);
+  if(!(total>0)){alert('إجمالي الفاتورة لازم يكون أكبر من صفر');return;}
+  if(mode==='partial'&&!(paid>0&&paid<total-0.005)){alert('في «مدفوع جزئي» المبلغ المدفوع لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة');return;}
   const id=parseInt(v24v('pkp-id'))||pkNextId(V24D.pkPurch), isEdit=!!parseInt(v24v('pkp-id'));
   const inv=v24v('pkp-inv').trim();
   if(V24D.pkPurch.some(p=>p.id!==id&&inv&&p.invNo===inv&&p.supplier===supplier)&&!confirm('فاتورة بنفس الرقم والمورد موجودة قبل كده. تكمل؟')) return;
+  // مورد جديد: يتضاف لحسابات موردين التعبئة عشان الفاتورة والدفعات يظهروا في حسابه
+  if(!v24PsList().includes(supplier)){
+    if(!confirm('«'+supplier+'» مش موجود في حسابات موردين التعبئة. تضيفه كمورد جديد؟')) return;
+    const sl=(v24Cfg('pkSupList',[])||[]).slice(); if(!sl.includes(supplier)) sl.push(supplier); v24SetCfg('pkSupList',sl);
+    v24SetCfg('pkSupHidden',(v24Cfg('pkSupHidden',[])||[]).filter(h=>h!==supplier));
+  }
   if(isEdit) pkPurchClean(id);
-  const rec={id,date,supplier,invNo:inv,lines,total,paid,note:v24v('pkp-note').trim(),ledgerCat:v24v('pkp-cat'),createdBy:v24Who()};
+  // بند الخزنة = اسم المورد دايمًا، لأن حساب المورد بيحسب المدفوع من قيود الخزنة اللي بندها اسمه
+  const rec={id,date,supplier,invNo:inv,lines,total,paid,payMode:mode,note:v24v('pkp-note').trim(),ledgerCat:pkCostCats().includes(supplier)?supplier:v24v('pkp-cat'),createdBy:v24Who()};
   lines.forEach(l=>{ V24D.pkStock.push({id:pkNextId(V24D.pkStock),date,itemId:l.itemId,type:'in',qty:l.qty,unitCost:l.price,reason:'شراء',ref:'فاتورة '+(inv||('#'+id))+' — '+supplier,purchId:id,createdBy:v24Who()}); const it=pkItemById(l.itemId); if(it) it.cost=l.price; });
   if(v24v('pkp-led')==='1'&&paid>0){ const lid=pkNextId(V24D.pkLedger); V24D.pkLedger.push({id:lid,date,kind:'cost',category:rec.ledgerCat,amount:paid,desc:'فاتورة شراء '+(inv||('#'+id))+' — '+supplier,ref:'مشتريات #'+id,purchId:id,createdBy:v24Who()}); rec.ledgerId=lid; }
   const ix=V24D.pkPurch.findIndex(p=>p.id===id); if(ix>=0) V24D.pkPurch[ix]=rec; else V24D.pkPurch.push(rec);
@@ -11559,7 +11647,7 @@ function pkRenderSInv(){
   const list=V24D.pkSInv.filter(p=>pkInRange(p,m)&&(!cf||p.customer===cf)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id-a.id);
   const tot=list.reduce((t,p)=>t+pkN(p.total),0), paid=list.reduce((t,p)=>t+pkN(p.paid),0);
   document.getElementById('pksi-kpis').innerHTML=[['عدد الفواتير',pkF(list.length)],['إجمالي المبيعات',pkF(tot)],['المحصّل عند البيع',pkF(paid)],['آجل (غير محصّل)',pkF(tot-paid)]].map(x=>`<div class="v24-kpi"><div class="l">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
-  document.getElementById('pksi-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>رقم</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>{ const rem=pkN(p.total)-pkN(p.paid); return `<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.no)}</td><td>${v24Esc(p.customer)}</td><td>${p.lines.length}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${rem>0.005?`<b style="color:#b26a00">${pkF(rem,2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIView(${p.id})">👁</button> <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIPrint(${p.id})">🖨</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkSIDel(${p.id})">🗑</button></td></tr>`; }).join('')||'<tr><td colspan="8" style="text-align:center;color:#888;padding:16px">لا توجد فواتير بيع</td></tr>'}</tbody></table>`;
+  document.getElementById('pksi-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>رقم</th><th>العميل</th><th>الأصناف</th><th>الدفع</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>{ const rem=pkN(p.total)-pkN(p.paid); return `<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.no)}</td><td>${v24Esc(p.customer)}</td><td>${p.lines.length}</td><td>${pkPayLbl(p)}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${rem>0.005?`<b style="color:#b26a00">${pkF(rem,2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIView(${p.id})">👁</button> <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIPrint(${p.id})">🖨</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkSIEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkSIDel(${p.id})">🗑</button></td></tr>`; }).join('')||'<tr><td colspan="9" style="text-align:center;color:#888;padding:16px">لا توجد فواتير بيع</td></tr>'}</tbody></table>`;
 }
 // ---------- النموذج ----------
 function pkSIForm(r){
@@ -12341,7 +12429,7 @@ function finRenderPL(){
   const au=document.getElementById('finpl-audit');
   if(au) au.innerHTML=R.audit.length?`<div class="card" style="margin-top:12px"><div class="card-body" style="padding:10px;overflow:auto"><b>تدقيق الموردين — مشتريات الفترة مقابل المدفوع</b><table class="v24-table" style="margin-top:6px"><thead><tr><th>المورد</th><th>مشتريات الفترة</th><th>مدفوع الفترة</th><th>الفرق (زيادة المستحق)</th></tr></thead><tbody>${R.audit.map(a=>`<tr><td>${v24Esc(a.s)}</td><td>${pkF(a.purch)}</td><td>${pkF(a.paid)}</td><td>${pkF(a.purch-a.paid)}</td></tr>`).join('')}</tbody></table></div></div>`:'';
   const accr=R.basis==='accrual';
-  document.getElementById('finpl-note').innerHTML=(accr?'<b>أساس الاستحقاق (نفس حساب قائمة الدخل الموجودة):</b> الإيراد = فواتير البيع بتاريخها. الخامات = '+(R.useLinked?'فواتير الشراء المرتبطة بخامة':'تكلفة الإنتاج × أسعار الخامات (مفيش فواتير شراء مرتبطة بخامة في الفترة)')+'، ومعاها المشتريات الأخرى والكهرباء. الإهلاك والفوائد مقسمين على 12 شهر.':'<b>الأساس النقدي (زي قائمة التدفق):</b> الإيراد = تحصيلات العملاء، والموردين = سندات الدفع الفعلية، والمصاريف الثابتة والكهرباء والفوائد بالاستحقاق.')
+  document.getElementById('finpl-note').innerHTML=(accr?'<b>أساس الاستحقاق (هي المرجع لقائمة الدخل والميزانية في القوائم المالية):</b> الإيراد = فواتير البيع بتاريخها. الخامات = '+(R.useLinked?'فواتير الشراء المرتبطة بخامة':'تكلفة الإنتاج × أسعار الخامات (مفيش فواتير شراء مرتبطة بخامة في الفترة)')+'، ومعاها المشتريات الأخرى والكهرباء. الإهلاك والفوائد مقسمين على 12 شهر.':'<b>الأساس النقدي (زي قائمة التدفق):</b> الإيراد = تحصيلات العملاء، والموردين = سندات الدفع الفعلية، والمصاريف الثابتة والكهرباء والفوائد بالاستحقاق.')
    +(R.useStock?'':(accr?'<br>• مخزون أول/آخر المدة مش بيتحسب هنا لأن تكلفة الخامات محسوبة من الإنتاج.':''))
    +(R.useStock&&!R.close.some(x=>x)&&!R.open.some(x=>x)?'<br>• <b>مخزون آخر المدة مش مسجل:</b> التكلفة = كل مشتريات الفترة، مش المستهلك فعلًا. اكتب قيمة المخزون آخر كل شهر في الصف المخصوص لتتظبط تكلفة المبيعات.':'')
    +(R.undated.n?`<br>• <b>${R.undated.n} فاتورة شراء بدون تاريخ</b> (إجمالي ${pkF(R.undated.v)}) مش داخلة في أي شهر، زي قائمة الدخل الموجودة. حط لها تاريخ من تاب المشتريات.`:'')
