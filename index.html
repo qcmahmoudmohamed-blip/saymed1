@@ -9038,6 +9038,209 @@ function v24OwnerDetail(k){
 
 // ---------- زكاة: بند لوحدها (خارج التكاليف وخارج حسابات الملاك) + الكهرباء بتتسحب تلقائيًا من الخزينة ----------
 (function(){ if(!TREASURY_CATEGORIES.out.includes('زكاة')) TREASURY_CATEGORIES.out.push('زكاة'); })();
+// ===== تقرير: مساهمة الاسطمبة / ساعة ماكينة — من الإنتاج والمبيعات وأسعار الخامات والتكاليف الفعلية (بيتحدّث لوحده) =====
+// المساهمة = سعر البيع − (تكلفة الخامة للقطع السليمة + المرفوض) − الكهرباء (موزعة بالوزن) [− إهلاك الاسطمبة بالحقنة لو اخترت]. الثابتة مش داخلة.
+function moldOfProduct(prod){
+  const a=(finSettings.fixedAssets||[]).find(x=>x.shotKind==='mold'&&(x.shotProducts||[]).indexOf(prod)>=0);
+  if(a){ const n=String(a.name||'').replace(/^\s*(أسطمبة|اسطمبة)\s*/,'').trim(); if(n) return n; }
+  const t=String(prod||'').trim();
+  if(/^حقلي/.test(t)) return 'حقلي';
+  const m=t.match(/^(\S+\s+\d+)/); return m?m[1]:t;
+}
+function moldPriceMap(from,to){
+  const all={}, per={};
+  sales.forEach(x=>{
+    const pr=String(x.product||'').trim(); const q=Number(x.qty)||0; if(!pr||q<=0||x.status==='ملغى') return;
+    const up=Number(x.unitPrice)>0?Number(x.unitPrice):((Number(x.total)||0)/q); if(!(up>0)) return;
+    const a=all[pr]||(all[pr]={last:'',lp:0}); if((x.date||'')>=a.last){ a.last=x.date||''; a.lp=up; }
+    if((x.date||'')>=from&&(x.date||'')<=to){ const b=per[pr]||(per[pr]={q:0,v:0}); b.q+=q; b.v+=q*up; }
+  });
+  const out={}; Object.keys(all).forEach(k=>{ out[k]=per[k]&&per[k].q>0?{price:per[k].v/per[k].q,src:'متوسط الفترة'}:{price:all[k].lp,src:'آخر سعر بيع'}; });
+  return out;
+}
+function moldCompute(o){
+  const Y=o.year, mm=o.month||'', from=Y+'-'+(mm||'01')+'-01', to=Y+'-'+(mm||'12')+'-31';
+  const recs=production.filter(p=>p.date&&p.date>=from&&p.date<=to&&(!o.machine||p.machine===o.machine));
+  const price=moldPriceMap(from,to);
+  const kgM={}; production.filter(p=>p.date&&p.date.startsWith(Y)).forEach(p=>{ const k=p.date.slice(5,7); kgM[k]=(kgM[k]||0)+(p.actual||0)*((Number(productWeights[p.product])||0)/1000); });
+  const elecKg={}; MONTHS.forEach((mn,i)=>{ const k=String(i+1).padStart(2,'0'); elecKg[k]=kgM[k]>0?getElecValue(Y,mn)/kgM[k]:0; });
+  // ساعات الوردية بتتوزع على سجلات الوردية بنسبة الحقنات؛ ساعات التشغيل = الوردية − التوقف
+  const grp={}; recs.forEach(p=>{ const k=p.machine+'|'+p.date+'|'+p.shift; (grp[k]=grp[k]||[]).push(p); });
+  const hrs=new Map();
+  Object.values(grp).forEach(g=>{
+    const sh=g.reduce((t,p)=>t+(Number(p.injections)||0),0), dn=g.reduce((t,p)=>t+(Number(p.downtime)||0),0), run=Math.max(0,o.shiftH-dn);
+    g.forEach(p=>{ const f=sh>0?(Number(p.injections)||0)/sh:1/g.length; hrs.set(p,{sched:o.shiftH*f,run:run*f,down:Math.min(o.shiftH,dn)*f}); });
+  });
+  const R={}, M={};
+  recs.forEach(p=>{
+    const key=o.by==='product'?p.product:moldOfProduct(p.product); if(!key) return;
+    const r=R[key]||(R[key]={key,shifts:0,pieces:0,target:0,shots:0,sched:0,run:0,down:0,machines:new Set(),products:new Set(),rev:0,mat:0,elec:0,dep:0,pc:0,schedC:0,runC:0,missPieces:0,miss:new Set()});
+    const mc=M[p.machine]||(M[p.machine]={name:p.machine,shifts:0,sched:0,run:0,pieces:0,target:0,contrib:0});
+    const u=Number(p.actual)||0, w=Number(p.waste)||0, h=hrs.get(p)||{sched:0,run:0,down:0};
+    const wk=(Number(productWeights[p.product])||0)/1000, pr=(price[String(p.product||'').trim()]||{}).price||0;
+    const mn=MONTHS[Number(p.date.slice(5,7))-1], mp=p.material?getMaterialPriceValue(p.material,Y,mn):0, ek=elecKg[p.date.slice(5,7)]||0;
+    r.shifts++; r.pieces+=u; r.target+=Number(p.target)||0; r.shots+=Number(p.injections)||0; r.sched+=h.sched; r.run+=h.run; r.down+=h.down; r.machines.add(p.machine); r.products.add(p.product);
+    mc.shifts++; mc.sched+=h.sched; mc.run+=h.run; mc.pieces+=u; mc.target+=Number(p.target)||0;
+    if(pr>0&&wk>0&&(!p.material||mp>0)){
+      const rev=u*pr, mat=(u+w)*wk*mp, el=u*wk*ek, dep=calcShotDepRecord(p);
+      r.rev+=rev; r.mat+=mat; r.elec+=el; r.dep+=dep; r.pc+=u; r.schedC+=h.sched; r.runC+=h.run;
+      mc.contrib+=rev-mat-el-(o.withDep?dep:0);
+    } else { r.missPieces+=u; r.miss.add(!(pr>0)?'سعر بيع':!(wk>0)?'وزن القطعة':'سعر الخامة'); }
+  });
+  const rows=Object.values(R).map(r=>{
+    const contrib=r.rev-r.mat-r.elec-(o.withDep?r.dep:0);
+    return Object.assign(r,{contrib,ok:r.pc>0&&r.runC>0,perRun:r.runC>0?contrib/r.runC:0,perSched:r.schedC>0?contrib/r.schedC:0,perPiece:r.pc>0?contrib/r.pc:0,
+      price:r.pc>0?r.rev/r.pc:0,varCost:r.pc>0?(r.mat+r.elec+(o.withDep?r.dep:0))/r.pc:0,pcsRun:r.runC>0?r.pc/r.runC:0,cover:r.pieces>0?r.pc/r.pieces:0,
+      potential:r.schedC>0?(contrib/r.schedC)*o.availH:0});
+  }).sort((a,b)=>(b.ok-a.ok)||(b.perRun-a.perRun));
+  return {rows,machines:Object.values(M),from,to};
+}
+function moldRender(){
+  const el=document.getElementById('mc-body'); if(!el) return;
+  const ys=[...new Set(production.map(p=>(p.date||'').slice(0,4)).filter(Boolean))].sort().reverse(); const cy=String(new Date().getFullYear()); if(!ys.includes(cy)) ys.unshift(cy);
+  const sy=document.getElementById('mc-year'); if(!sy.options.length){ sy.innerHTML=ys.map(y=>`<option>${y}</option>`).join(''); document.getElementById('mc-month').innerHTML='<option value="">كل السنة</option>'+MONTHS.map((m,i)=>`<option value="${String(i+1).padStart(2,'0')}">${m}</option>`).join(''); document.getElementById('mc-sh').value=v24Cfg('shiftHours',(Number(v24Cfg('opHours',24))||24)/2); document.getElementById('mc-avail').value=v24Cfg('moldAvailH',Math.round((Number(v24Cfg('opHours',24))||24)*26)); }
+  const ms=document.getElementById('mc-machine'); const mcur=ms.value; ms.innerHTML='<option value="">كل الماكينات</option>'+getInjMachines().map(m=>`<option>${v24Esc(m)}</option>`).join(''); ms.value=mcur;
+  const shiftH=Math.max(1,parseFloat(v24v('mc-sh'))||12), availH=Math.max(1,parseFloat(v24v('mc-avail'))||624);
+  v24SetCfg('shiftHours',shiftH); v24SetCfg('moldAvailH',availH);
+  const o={year:sy.value||cy,month:v24v('mc-month'),machine:v24v('mc-machine'),by:v24v('mc-by')||'mold',shiftH,availH,withDep:!!document.getElementById('mc-dep').checked};
+  const D=moldCompute(o); window.moldLast={o,D};
+  const rows=D.rows, good=rows.filter(r=>r.ok);
+  const best=good[0], worst=good[good.length-1], tot=good.reduce((t,r)=>t+r.contrib,0), totDown=rows.reduce((t,r)=>t+r.down,0), totSched=rows.reduce((t,r)=>t+r.sched,0), totPieces=rows.reduce((t,r)=>t+r.pieces,0), totPc=rows.reduce((t,r)=>t+r.pc,0);
+  const lossDown=good.reduce((t,r)=>t+r.down*r.perRun,0);
+  const f1=n=>fmt(Math.round(n*10)/10), f0=n=>fmt(Math.round(n));
+  document.getElementById('mc-note').innerHTML=`المساهمة = سعر البيع − خامة (السليم + المرفوض) − كهرباء بالوزن${o.withDep?' − إهلاك الاسطمبة بالحقنة':''}. الثابتة مش داخلة. ساعات التشغيل = ${shiftH} ساعة وردية − التوقف المسجل، موزعة على سجلات الوردية بنسبة الحقنات. سعر البيع من فواتير البيع (متوسط الفترة، وإلا آخر سعر).`;
+  document.getElementById('mc-kpis').innerHTML=`<div class="v24-kpi"><div class="l">إجمالي المساهمة (بيانات مكتملة)</div><div class="v" style="color:var(--c-success)">${f0(tot)}</div></div>
+   <div class="v24-kpi"><div class="l">الأعلى مساهمة/ساعة تشغيل</div><div class="v">${best?v24Esc(best.key)+' — '+f0(best.perRun):'—'}</div></div>
+   <div class="v24-kpi"><div class="l">الأقل مساهمة/ساعة تشغيل</div><div class="v" style="color:var(--c-danger)">${worst&&worst!==best?v24Esc(worst.key)+' — '+f0(worst.perRun):'—'}</div></div>
+   <div class="v24-kpi"><div class="l">ساعات توقف مسجلة</div><div class="v">${f1(totDown)} <small style="font-size:11px;color:#888">من ${f0(totSched)} س</small></div></div>
+   <div class="v24-kpi"><div class="l">تغطية البيانات</div><div class="v">${totPieces>0?Math.round(totPc/totPieces*100):0}%</div></div>`;
+  if(!rows.length){ el.innerHTML='<div class="v24-warn">مفيش سجلات إنتاج في الفترة دي.</div>'; return; }
+  const advice=[];
+  if(best&&worst&&best!==worst){ advice.push(`<b>${v24Esc(best.key)}</b> بتحقق <b>${f0(best.perRun)}</b> ج.م لكل ساعة تشغيل مقابل <b>${f0(worst.perRun)}</b> لـ <b>${v24Esc(worst.key)}</b>. كل <b>100 ساعة</b> تتنقل من الأضعف للأقوى (لو فيه طلب) = <b>${f0(100*(best.perRun-worst.perRun))}</b> ج.م مساهمة إضافية.`); }
+  if(totDown>0&&lossDown>0) advice.push(`ساعات التوقف المسجلة (${f1(totDown)} س) كلفت تقريبًا <b>${f0(lossDown)}</b> ج.م مساهمة ضايعة (بمعدل مساهمة ساعة التشغيل لكل اسطمبة).`);
+  const neg=good.filter(r=>r.perRun<0); if(neg.length) advice.push(`⚠️ مساهمة سالبة: ${neg.map(r=>v24Esc(r.key)).join('، ')} — السعر أقل من التكلفة المتغيرة، راجع السعر أو وزن القطعة أو سعر الخامة.`);
+  const bad=rows.filter(r=>!r.ok||r.cover<0.999); if(bad.length) advice.push(`بيانات ناقصة: ${bad.map(r=>v24Esc(r.key)+' ('+[...r.miss].join('، ')+')').join(' — ')}. الأرقام بتتحسب للقطع المكتملة بس.`);
+  advice.push('الأعلى مساهمة/ساعة هو الأولى بالتشغيل بشرط إن فيه طلب فعلي عليه (جمّع مع خطة المبيعات والعقود).');
+  const th=['الاسطمبة'+(o.by==='product'?' / المنتج':''),'الماكينات','ورديات','قطع سليمة','ساعات تشغيل','ساعات توقف','قطعة/ساعة','سعر البيع','تكلفة متغيرة/قطعة','مساهمة/قطعة','مساهمة/ساعة تشغيل','مساهمة/ساعة مجدولة','إجمالي المساهمة','تحقيق المستهدف','مساهمة شهرية محتملة*'];
+  const tr=rows.map(r=>{ const isB=best&&r===best, isW=worst&&r===worst&&worst!==best; const warn=(!r.ok||r.cover<0.999)?' ⚠️':'';
+    return `<tr><td><b>${v24Esc(r.key)}</b>${warn}${o.by==='mold'&&r.products.size>1?`<div style="font-size:10px;color:#999">${[...r.products].map(v24Esc).join('، ')}</div>`:''}</td><td>${[...r.machines].map(v24Esc).join('، ')}</td><td>${r.shifts}</td><td>${f0(r.pieces)}</td><td>${f1(r.run)}</td><td>${f1(r.down)}</td>
+     <td>${r.ok?f1(r.pcsRun):'—'}</td><td>${r.ok?f1(r.price):'—'}</td><td>${r.ok?f1(r.varCost):'—'}</td><td>${r.ok?f1(r.perPiece):'—'}</td>
+     <td style="font-weight:700;${isB?'color:#0f7b3a;background:#e8f6ee':isW?'color:#b42318;background:#fde8e8':''}">${r.ok?f0(r.perRun):'—'}</td><td>${r.ok?f0(r.perSched):'—'}</td><td>${r.ok?f0(r.contrib):'—'}</td><td>${r.target>0?Math.round(r.pieces/r.target*100)+'%':'—'}</td><td>${r.ok?f0(r.potential):'—'}</td></tr>`; }).join('');
+  const mt=D.machines.map(m=>`<tr><td><b>${v24Esc(m.name)}</b></td><td>${m.shifts}</td><td>${f0(m.sched)}</td><td>${f0(m.run)}</td><td>${m.sched>0?Math.round(m.run/m.sched*100):0}%</td><td>${f0(m.pieces)}</td><td>${m.target>0?Math.round(m.pieces/m.target*100)+'%':'—'}</td><td>${f0(m.contrib)}</td><td>${m.sched>0?f0(m.contrib/m.sched):'—'}</td></tr>`).join('');
+  el.innerHTML=`<div class="v24-card"><b>🎯 قراءة سريعة</b><ul style="margin:8px 18px 0;font-size:13px;line-height:1.9">${advice.map(a=>'<li>'+a+'</li>').join('')}</ul></div>
+   <div class="v24-card" style="overflow-x:auto"><b>الاسطمبات مرتبة بمساهمة ساعة التشغيل</b><table class="v24-table" style="margin-top:8px"><thead><tr>${th.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${tr}</tbody></table>
+   <p style="font-size:11px;color:#888;margin-top:8px">* مساهمة شهرية محتملة = مساهمة الساعة المجدولة × ${f0(availH)} ساعة متاحة للماكينة في الشهر، بنفس معدل التوقف الحالي (غيّر الساعات من فوق).</p></div>
+   <div class="v24-card" style="overflow-x:auto"><b>الماكينات</b><table class="v24-table" style="margin-top:8px"><thead><tr><th>الماكينة</th><th>ورديات</th><th>ساعات مجدولة</th><th>ساعات تشغيل</th><th>استغلال الوقت</th><th>قطع سليمة</th><th>تحقيق المستهدف</th><th>إجمالي المساهمة</th><th>مساهمة/ساعة مجدولة</th></tr></thead><tbody>${mt}</tbody></table></div>`;
+}
+function moldPdf(){
+  const L=window.moldLast; if(!L||!L.D.rows.length){ alert('افتح التقرير الأول وتأكد إن فيه بيانات'); return; }
+  const {o,D}=L, f0=n=>fmt(Math.round(n)), f1=n=>fmt(Math.round(n*10)/10);
+  v24StockPdf('مساهمة الاسطمبة / ساعة ماكينة — مصنع سايمد',(o.month?MONTHS[Number(o.month)-1]+' ':'سنة ')+o.year+(o.machine?' — '+o.machine:'')+' — ساعات الوردية '+o.shiftH,[
+    {heading:'الاسطمبات',head:['الاسطمبة','قطع سليمة','ساعات تشغيل','ساعات توقف','سعر البيع','تكلفة متغيرة/قطعة','مساهمة/ساعة تشغيل','إجمالي المساهمة'],rows:D.rows.map(r=>[v24Esc(r.key),f0(r.pieces),f1(r.run),f1(r.down),r.ok?f1(r.price):'—',r.ok?f1(r.varCost):'—','<b>'+(r.ok?f0(r.perRun):'—')+'</b>',r.ok?f0(r.contrib):'—'])},
+    {heading:'الماكينات',head:['الماكينة','ساعات مجدولة','ساعات تشغيل','استغلال الوقت','قطع سليمة','إجمالي المساهمة'],rows:D.machines.map(m=>[v24Esc(m.name),f0(m.sched),f0(m.run),(m.sched>0?Math.round(m.run/m.sched*100):0)+'%',f0(m.pieces),f0(m.contrib)])}
+  ]);
+}
+// ===== تقرير الأداء السنوي — كل الأقسام + توصيات السنة الجاية (بيتحسب من البيانات الفعلية) =====
+function annCompute(Y){
+  const inY=d=>String(d||'').startsWith(Y), N=v=>Number(v)||0, sum=(a,f)=>a.reduce((t,x)=>t+N(f(x)),0);
+  const top=(o,n)=>Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,n);
+  const S=sales.filter(x=>inY(x.date)&&x.status!=='ملغى'), sTot=sum(S,x=>x.total), byM=Array(12).fill(0), byC={}, byP={};
+  S.forEach(x=>{ const m=Number((x.date||'').slice(5,7))-1; if(m>=0) byM[m]+=N(x.total); const c=x.client||'غير محدد', pr=x.product||'غير محدد'; byC[c]=(byC[c]||0)+N(x.total); byP[pr]=(byP[pr]||0)+N(x.total); });
+  const coll=sum(payments.filter(x=>inY(x.date)),x=>x.amount);
+  const P=production.filter(x=>inY(x.date)), pieces=sum(P,x=>x.actual), target=sum(P,x=>x.target), waste=sum(P,x=>x.waste), down=sum(P,x=>x.downtime);
+  const mach={}, reasons={}; P.forEach(x=>{ const m=mach[x.machine]||(mach[x.machine]={pieces:0,target:0,down:0,shifts:0}); m.pieces+=N(x.actual); m.target+=N(x.target); m.down+=N(x.downtime); m.shifts++; if(x.stopReason&&x.stopReason.trim()&&N(x.downtime)>0){ const k=x.stopReason.trim(); reasons[k]=(reasons[k]||0)+N(x.downtime); } });
+  let pl=null; try{ pl=finPlCompute(Y+'-01',Y+'-12','accrual'); }catch(e){ console.warn('ann pl',e); }
+  const plR=pl?{rev:pl.sum(pl.rev),cogs:pl.sum(pl.cogs),gross:pl.sum(pl.gross),opex:pl.sum(pl.opexTot),oth:pl.sum(pl.oth),net:pl.sum(pl.net),lossMonths:pl.ms.filter((m,i)=>pl.rev[i]>0&&pl.net[i]<0).length,lines:[...pl.supL,...pl.opx].map(x=>({l:x.l,v:pl.sum(x.v)})).sort((a,b)=>b.v-a.v).slice(0,4),netBy:pl.net}:null;
+  const WO=workOrders.filter(x=>inY(x.date)&&x.status!=='ملغى'), emerg=WO.filter(x=>x.type==='طارئة');
+  return {Y,sTot,sCount:S.length,byM,topC:top(byC,5),topP:top(byP,5),nClients:Object.keys(byC).length,coll,pieces,target,waste,down,mach,reasons:top(reasons,3),shifts:P.length,plR,
+    woN:WO.length,woEm:emerg.length,woCost:sum(WO,x=>x.totalCost),woHours:sum(WO,x=>x.hours)};
+}
+function annNow(){
+  const N=v=>Number(v)||0;
+  const cl=getAllClients().map(c=>({c,b:getClientBalance(c).balance})).filter(x=>x.b>0.5).sort((a,b)=>b.b-a.b);
+  const ap=getAllSuppliers().map(n=>({n,b:getSupplierBalance(n).balance})).filter(x=>x.b>0.5).sort((a,b)=>b.b-a.b);
+  const led=getTreasuryLedger(), cash=led.length?led[led.length-1].running:N(treasurySettings.opening);
+  const last={}; sales.forEach(x=>{ if(x.product&&(x.date||'')>(last[x.product]||'')) last[x.product]=x.date; });
+  const lim=new Date(Date.now()-90*864e5).toISOString().slice(0,10);
+  const fg=invGetAllProducts().map(p=>({p,b:calcFinishedBalance(p)})).filter(x=>x.b.balance>0);
+  const fgVal=fg.reduce((t,x)=>t+N(x.b.value),0), slow=fg.filter(x=>(last[x.p]||'')<lim), slowVal=slow.reduce((t,x)=>t+N(x.b.value),0);
+  const rawLow=invGetAllMaterials().map(m=>({m,b:calcRawBalance(m)})).filter(x=>N(x.b.minQty)>0&&x.b.balance<x.b.minQty);
+  let pk=null; try{ const Y=String(new Date().getFullYear()); const R=pkPlCompute(Y+'-01',Y+'-12','accrual'); const st=pkAllStats();
+    pk={rev:R.sum(R.rev),net:R.sum(R.net),ar:pkCustomers().reduce((t,c)=>t+Math.max(0,pkSICustBalance(c)),0),ap:v24PsList().reduce((t,sp)=>t+Math.max(0,v24PsRows(sp).bal),0),stock:(V24D.pkItems||[]).reduce((t,i)=>t+((st[i.id]&&st[i.id].val)||0),0)}; }catch(e){ console.warn('ann pk',e); }
+  return {cl,ar:cl.reduce((t,x)=>t+x.b,0),ap,apTot:ap.reduce((t,x)=>t+x.b,0),cash,fgVal,slow,slowVal,rawLow,pk};
+}
+function annRecs(c,p,now){
+  const R=[], f0=n=>fmt(Math.round(n)), pc=(a,b)=>b>0?Math.round(a/b*100):0, add=(dept,sev,text)=>R.push({dept,sev,text});
+  // المبيعات
+  if(c.sTot>0){ const t1=c.topC[0], t5=c.topC.reduce((t,x)=>t+x[1],0);
+    if(t1&&t1[1]/c.sTot>0.25) add('المبيعات',3,`عميل واحد («${t1[0]}») = ${pc(t1[1],c.sTot)}% من المبيعات. وسّع القاعدة: هدف السنة الجاية ألا يزيد أي عميل عن 20%.`);
+    else if(t5/c.sTot>0.6) add('المبيعات',2,`أكبر 5 عملاء = ${pc(t5,c.sTot)}% من المبيعات. ضيف عملاء جداد في المواسم الضعيفة.`);
+    const act=c.byM.filter(v=>v>0); if(act.length>=4){ const mx=Math.max(...act), mn=Math.min(...act); if(mx/mn>3) add('المبيعات',2,`الموسمية قوية: أعلى شهر ${f0(mx)} وأضعف شهر ${f0(mn)}. اعمل حجز مسبق وعقود موسمية للشهور الضعيفة.`); }
+    if(p&&p.sTot>0&&c.sTot<p.sTot*0.95) add('المبيعات',3,`المبيعات نزلت ${pc(p.sTot-c.sTot,p.sTot)}% عن ${p.Y}. حدد العملاء والمنتجات اللي اتراجعت.`);
+    if(c.coll<c.sTot*0.85) add('السيولة والتحصيل',3,`التحصيل ${pc(c.coll,c.sTot)}% من مبيعات السنة (${f0(c.coll)} من ${f0(c.sTot)}). حط عربون على كل أمر وسقف ائتمان لكل عميل.`); }
+  // الإنتاج
+  if(c.target>0){ const a=pc(c.pieces,c.target); if(a<75) add('الإنتاج',3,`الإنتاج ${a}% من المستهدف (${f0(c.pieces)} من ${f0(c.target)}). إما المستهدف غير واقعي أو الطاقة ضايعة: راجع التوقف أولاً.`); }
+  const wr=(c.pieces+c.waste)>0?c.waste/(c.pieces+c.waste)*100:0; if(wr>3) add('الإنتاج',2,`الهالك ${wr.toFixed(1)}% (الحد المقترح 3%). وفّر الخامة بمراجعة ضبط الماكينة والتبريد.`);
+  const ms=Object.entries(c.mach).sort((a,b)=>b[1].down-a[1].down);
+  if(c.down>0&&ms[0]&&ms[0][1].down/c.down>0.5) add('الإنتاج',3,`${pc(ms[0][1].down,c.down)}% من ساعات التوقف (${f0(ms[0][1].down)} س) على «${ms[0][0]}». ابدأ بجدول صيانة وقائية ليها${c.reasons[0]?` وأكتر سبب توقف: «${c.reasons[0][0]}»`:''}.`);
+  // الربحية
+  const r=c.plR; if(r&&r.rev>0){ const m=r.net/r.rev*100;
+    if(r.net<0) add('الربحية',3,`السنة خسارة ${f0(-r.net)} ج.م. راجع التسعير والتكلفة قبل أي توسع.`);
+    else if(m<8) add('الربحية',3,`هامش صافي الربح ${m.toFixed(1)}% فقط. ارفع الأسعار أو اربطها بسعر الخامة، وقلّل المرفوض.`);
+    if(r.lossMonths>=3) add('الربحية',2,`${r.lossMonths} شهور خسارة. خطط للتدفق النقدي في الشهور الضعيفة ووزّع الإنتاج على الطلب.`);
+    if(r.lines[0]&&r.lines[0].v>(r.cogs+r.opex)*0.5) add('الربحية',2,`أكبر بند تكلفة («${r.lines[0].l}») = ${pc(r.lines[0].v,r.cogs+r.opex)}% من التكاليف. فاوض على الشراء المجمّع وشروط الدفع.`);
+    if(p&&p.plR&&p.plR.net>0&&r.net<p.plR.net*0.8) add('الربحية',2,`صافي الربح أقل ${pc(p.plR.net-r.net,p.plR.net)}% من ${p.Y}.`); }
+  // السيولة
+  if(now.ar>0&&now.ar>3*Math.max(0,now.cash)) add('السيولة والتحصيل',3,`المديونية على العملاء ${f0(now.ar)} ج.م مقابل نقدية ${f0(now.cash)}. اعمل مراجعة أسبوعية للمتأخرات${now.cl[0]?` وابدأ بـ «${now.cl[0].c}» (${f0(now.cl[0].b)})`:''}.`);
+  if(c.sTot>0&&now.ar>0){ const dso=now.ar/(c.sTot/365); if(dso>60) add('السيولة والتحصيل',2,`متوسط مدة التحصيل حوالي ${Math.round(dso)} يوم. الهدف 45 يوم أو أقل.`); }
+  if(now.apTot>Math.max(0,now.cash)*2&&now.apTot>0) add('السيولة والتحصيل',2,`المستحق للموردين ${f0(now.apTot)} أكبر كتير من النقدية. رتّب جدول سداد يتماشى مع مواعيد التحصيل.`);
+  // المخزون
+  if(now.slowVal>0) add('المخزون',2,`${now.slow.length} صنف تام راكد (لا مبيعات 90 يوم) قيمته حوالي ${f0(now.slowVal)} ج.م. اعمل عرض تصفية وأوقف إنتاجه.`);
+  if(now.rawLow.length) add('المخزون',2,`${now.rawLow.length} خامة تحت الحد الأدنى: ${now.rawLow.slice(0,4).map(x=>x.m).join('، ')}. حدد نقطة إعادة الطلب.`);
+  // الصيانة
+  if(c.woN>=5&&c.woEm/c.woN>0.5) add('الصيانة',3,`${pc(c.woEm,c.woN)}% من أوامر الشغل طارئة. ارفع نسبة الصيانة الوقائية لأن الطوارئ أغلى وبتوقف الإنتاج.`);
+  // التعبئة
+  if(now.pk){ if(now.pk.net<0) add('التعبئة والتغليف',3,`قائمة أرباح التعبئة سنة ${c.Y} خسارة ${f0(-now.pk.net)}. راجع التسعير وأرصدة الموردين.`);
+    if(now.pk.ar>0&&now.pk.rev>0&&now.pk.ar>now.pk.rev*0.25) add('التعبئة والتغليف',2,`ذمم عملاء التعبئة ${f0(now.pk.ar)} (${pc(now.pk.ar,now.pk.rev)}% من إيراد السنة). شدّد التحصيل.`); }
+  return R.sort((a,b)=>b.sev-a.sev);
+}
+function annRender(){
+  const body=document.getElementById('ann-body'); if(!body) return;
+  const ys=[...new Set([...production.map(x=>(x.date||'').slice(0,4)),...sales.map(x=>(x.date||'').slice(0,4))].filter(Boolean))].sort().reverse(); const sel=document.getElementById('ann-year');
+  if(!sel.options.length){ const cy=String(new Date().getFullYear()); if(!ys.includes(cy)) ys.unshift(cy); sel.innerHTML=ys.map(y=>`<option>${y}</option>`).join(''); }
+  const Y=sel.value, PY=String(Number(Y)-1), c=annCompute(Y), pv=annCompute(PY), hasP=pv.sTot>0||pv.pieces>0, now=annNow(), p=hasP?pv:null;
+  const f0=n=>fmt(Math.round(n)), pc=(a,b)=>b>0?Math.round(a/b*100):0;
+  const dl=(a,b)=>{ if(!p||!(b>0)) return ''; const d=Math.round((a-b)/b*100); return ` <small style="color:${d>=0?'#0f7b3a':'#b42318'}">${d>=0?'▲':'▼'} ${Math.abs(d)}% عن ${PY}</small>`; };
+  const K=(l,v,x)=>`<div class="v24-kpi"><div class="l">${l}</div><div class="v">${v}${x||''}</div></div>`;
+  const r=c.plR, recs=annRecs(c,p,now);
+  const mach=Object.entries(c.mach).map(([n,m])=>`<tr><td><b>${v24Esc(n)}</b></td><td>${m.shifts}</td><td>${f0(m.pieces)}</td><td>${m.target>0?pc(m.pieces,m.target)+'%':'—'}</td><td>${(Math.round(m.down*10)/10)}</td></tr>`).join('');
+  const sec=(t,k,extra,dept)=>`<div class="v24-card"><b>${t}</b><div class="v24-kpis" style="margin-top:8px">${k}</div>${extra||''}${annRecHtml(recs.filter(x=>x.dept===dept))}</div>`;
+  const best=c.byM.indexOf(Math.max(...c.byM)), worst=c.byM.map((v,i)=>[v,i]).filter(x=>x[0]>0).sort((a,b)=>a[0]-b[0])[0];
+  window.annLast={c,p,now,recs,Y};
+  body.innerHTML=`<div class="v24-card"><b>🏁 أهم توصيات السنة الجاية</b>${recs.length?`<ol style="margin:8px 20px 0;font-size:13px;line-height:1.9">${recs.slice(0,5).map(x=>`<li><span style="color:${x.sev>=3?'#b42318':'#8a6d00'};font-weight:700">[${x.dept}]</span> ${x.text}</li>`).join('')}</ol>`:'<p style="font-size:12px;color:#888">مفيش بيانات كفاية لتوليد توصيات — اتأكد من تسجيل المبيعات والإنتاج والتكاليف.</p>'}</div>`+
+  sec('📈 المبيعات',K('إجمالي المبيعات',f0(c.sTot),dl(c.sTot,p&&p.sTot))+K('عدد الفواتير',c.sCount)+K('عملاء نشطين',c.nClients)+K('أفضل شهر',c.sTot>0?MONTHS[best]:'—')+K('أضعف شهر (له مبيعات)',worst?MONTHS[worst[1]]:'—'),
+    `<table class="v24-table" style="margin-top:8px"><thead><tr><th>أكبر العملاء</th><th>المبيعات</th><th>النسبة</th><th>أكبر المنتجات</th><th>المبيعات</th></tr></thead><tbody>${Array.from({length:Math.max(c.topC.length,c.topP.length)},(_,i)=>`<tr><td>${c.topC[i]?v24Esc(c.topC[i][0]):''}</td><td>${c.topC[i]?f0(c.topC[i][1]):''}</td><td>${c.topC[i]?pc(c.topC[i][1],c.sTot)+'%':''}</td><td>${c.topP[i]?v24Esc(c.topP[i][0]):''}</td><td>${c.topP[i]?f0(c.topP[i][1]):''}</td></tr>`).join('')}</tbody></table>`,'المبيعات')+
+  sec('🏭 الإنتاج',K('قطع سليمة',f0(c.pieces),dl(c.pieces,p&&p.pieces))+K('مقابل المستهدف',c.target>0?pc(c.pieces,c.target)+'%':'—')+K('الهالك',(c.pieces+c.waste)>0?(c.waste/(c.pieces+c.waste)*100).toFixed(1)+'%':'—')+K('ساعات التوقف',(Math.round(c.down*10)/10))+K('أكتر أسباب التوقف',c.reasons.length?c.reasons.map(x=>v24Esc(x[0])).join('، '):'—'),
+    `<table class="v24-table" style="margin-top:8px"><thead><tr><th>الماكينة</th><th>ورديات</th><th>قطع سليمة</th><th>مقابل المستهدف</th><th>ساعات توقف</th></tr></thead><tbody>${mach}</tbody></table>`,'الإنتاج')+
+  sec('💰 الربحية (استحقاق، من القائمة الشهرية)',r?K('الإيراد',f0(r.rev))+K('إجمالي الربح',f0(r.gross))+K('مصاريف التشغيل',f0(r.opex))+K('صافي الربح',f0(r.net),dl(r.net,p&&p.plR&&p.plR.net))+K('هامش الصافي',r.rev>0?(r.net/r.rev*100).toFixed(1)+'%':'—')+K('شهور خسارة',r.lossMonths):'<div class="v24-warn">تعذر حساب القائمة الشهرية.</div>',
+    r&&r.lines.length?`<p style="font-size:12px;margin-top:8px">أكبر بنود التكلفة: ${r.lines.map(x=>v24Esc(x.l)+' ('+f0(x.v)+')').join(' — ')}</p>`:'','الربحية')+
+  sec('💵 السيولة والتحصيل (الوضع الحالي)',K('رصيد الخزينة',f0(now.cash))+K('مستحق على العملاء',f0(now.ar))+K('مستحق للموردين',f0(now.apTot))+K('تحصيلات '+Y,f0(c.coll),c.sTot>0?` <small>(${pc(c.coll,c.sTot)}% من المبيعات)</small>`:'')+K('مدة التحصيل التقريبية',c.sTot>0&&now.ar>0?Math.round(now.ar/(c.sTot/365))+' يوم':'—'),
+    now.cl.length?`<p style="font-size:12px;margin-top:8px">أكبر المتأخرين: ${now.cl.slice(0,5).map(x=>v24Esc(x.c)+' ('+f0(x.b)+')').join(' — ')}</p>`:'','السيولة والتحصيل')+
+  sec('📦 المخزون',K('قيمة المنتج التام',f0(now.fgVal))+K('أصناف راكدة (90 يوم)',now.slow.length)+K('قيمة الراكد',f0(now.slowVal))+K('خامات تحت الحد الأدنى',now.rawLow.length),'','المخزون')+
+  sec('🔧 الصيانة والمعدات',K('أوامر الشغل',c.woN)+K('طارئة',c.woEm,c.woN?` <small>(${pc(c.woEm,c.woN)}%)</small>`:'')+K('تكلفة الصيانة',f0(c.woCost))+K('ساعات الصيانة',f0(c.woHours)),'','الصيانة')+
+  (now.pk?sec('📦 التعبئة والتغليف ('+new Date().getFullYear()+')',K('إيراد التعبئة',f0(now.pk.rev))+K('صافي ربح التعبئة',f0(now.pk.net))+K('ذمم عملاء التعبئة',f0(now.pk.ar))+K('مستحق لموردين التعبئة',f0(now.pk.ap))+K('مخزن التعبئة',f0(now.pk.stock)),'','التعبئة والتغليف'):'')+
+  `<p style="font-size:11px;color:#888">السيولة والمخزون وأرصدة العملاء والموردين بتعكس الوضع الحالي، والباقي سنة ${Y}. التوصيات مبنية على قواعد بسيطة (عتبات مقترحة) — اعتبرها نقطة بداية للنقاش وراجع الأرقام قبل القرار.</p>`;
+}
+function annRecHtml(list){ return list.length?`<ul style="margin:10px 18px 0;font-size:13px;line-height:1.9">${list.map(x=>`<li><span style="color:${x.sev>=3?'#b42318':'#8a6d00'};font-weight:700">${x.sev>=3?'أولوية عالية':'متوسطة'}</span> — ${x.text}</li>`).join('')}</ul>`:'<p style="font-size:12px;color:#0f7b3a;margin-top:8px">✅ مفيش ملاحظات حرجة في القسم ده حسب القواعد الحالية.</p>'; }
+function annPdf(){
+  const L=window.annLast; if(!L){ alert('افتح التقرير الأول'); return; }
+  const f0=n=>fmt(Math.round(n)), c=L.c, r=c.plR, now=L.now;
+  v24StockPdf('تقرير الأداء السنوي — سنة '+L.Y,'مصنع سايمد بلاست — كل الأقسام',[
+    {heading:'المؤشرات الرئيسية',head:['القسم','المؤشر','القيمة'],rows:[['المبيعات','إجمالي المبيعات',f0(c.sTot)],['المبيعات','عدد الفواتير / عملاء نشطين',c.sCount+' / '+c.nClients],['الإنتاج','قطع سليمة',f0(c.pieces)],['الإنتاج','مقابل المستهدف',c.target>0?Math.round(c.pieces/c.target*100)+'%':'—'],['الإنتاج','ساعات التوقف',String(Math.round(c.down*10)/10)],
+      ['الربحية','الإيراد / صافي الربح',r?f0(r.rev)+' / '+f0(r.net):'—'],['السيولة','رصيد الخزينة',f0(now.cash)],['السيولة','مستحق على العملاء / للموردين',f0(now.ar)+' / '+f0(now.apTot)],['المخزون','قيمة المنتج التام / الراكد',f0(now.fgVal)+' / '+f0(now.slowVal)],['الصيانة','أوامر الشغل / طارئة / التكلفة',c.woN+' / '+c.woEm+' / '+f0(c.woCost)]]},
+    {heading:'التوصيات للسنة الجاية',head:['القسم','الأولوية','التوصية'],rows:L.recs.map(x=>[v24Esc(x.dept),x.sev>=3?'عالية':'متوسطة',v24Esc(x.text)])}
+  ]);
+}
 // ---------- تأسيس: بند لوحده في خزينة الحقن (مصروفات التأسيس — خارج التكاليف التشغيلية وخارج حسابات الملاك) ----------
 (function(){ if(!TREASURY_CATEGORIES.out.includes('تأسيس')) TREASURY_CATEGORIES.out.push('تأسيس'); })();
 const V24_ELEC_CAT='كهرباء ومياه وغاز';
@@ -12741,6 +12944,8 @@ function pmrMachinesCompare(list,year){
   v24AddPage('finance','owners','👤 حسابات الملاك',v24RenderOwners,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">كل مالك: كام سحب وكام دخّل في الخزنة. المصدر بنود الخزينة «سحب مالك / أرباح» و«رأس مال / إيداع مالك» وغيرها من بنود الملاك، بحسب اسم المالك.</p><div style="margin-bottom:10px"><select id="own-year" onchange="v24RenderOwners()" style="padding:6px 10px"></select></div><div class="v24-kpis" id="own-kpis"></div><div class="card"><div class="card-body" style="padding:12px;overflow:auto" id="own-body"></div></div></div>`);
   v24AddPage('finance','own-reclass','🧮 تصنيف حركات الملاك',v24RenderOwnRe,`<div class="p-content"><div id="ownre-body"></div></div>`);
   v24AddPage('finance','fin-pl-monthly','📈 قائمة الأرباح والخسائر (شهرية)',finRenderPL,`<div class="p-content"><div class="v24-warn" id="finpl-note"></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><label style="font-size:12px">من <input type="month" id="finpl-from" onchange="finRenderPL()"></label><label style="font-size:12px">إلى <input type="month" id="finpl-to" onchange="finRenderPL()"></label><select id="finpl-basis" onchange="finRenderPL()" style="padding:6px 10px"><option value="accrual">أساس الاستحقاق</option><option value="cash">الأساس النقدي</option></select><button class="btn" onclick="finPlPrint()">🖨 طباعة</button><button class="btn" onclick="finPlCsv()">📄 تصدير CSV</button></div><div class="v24-kpis" id="finpl-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="finpl-body"></div></div><div id="finpl-audit"></div></div>`);
+  v24AddPage('production','mold-contrib','⚙️ مساهمة الاسطمبة / ساعة ماكينة',moldRender,`<div class="p-content"><div class="v24-warn" id="mc-note"></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select id="mc-year" onchange="moldRender()"></select><select id="mc-month" onchange="moldRender()"></select><select id="mc-machine" onchange="moldRender()"></select><select id="mc-by" onchange="moldRender()"><option value="mold">حسب الاسطمبة</option><option value="product">حسب المنتج</option></select><label style="font-size:12px">ساعات الوردية <input type="number" id="mc-sh" min="1" max="24" step="0.5" style="width:70px" onchange="moldRender()"></label><label style="font-size:12px">ساعات متاحة/شهر <input type="number" id="mc-avail" min="1" style="width:80px" onchange="moldRender()"></label><label style="font-size:12px"><input type="checkbox" id="mc-dep" onchange="moldRender()"> احسب إهلاك الاسطمبة بالحقنة</label><button class="btn" onclick="moldRender()">🔄 تحديث</button><button class="btn btn-primary" onclick="moldPdf()">📄 حفظ PDF</button></div><div class="v24-kpis" id="mc-kpis"></div><div id="mc-body"></div></div>`);
+  v24AddPage('finance','annual-report','📊 تقرير الأداء السنوي',annRender,`<div class="p-content"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select id="ann-year" onchange="annRender()"></select><button class="btn" onclick="annRender()">🔄 تحديث</button><button class="btn btn-primary" onclick="annPdf()">📄 حفظ PDF</button></div><div id="ann-body"></div></div>`);
   v24AddPage('finance','openbal','📌 أرصدة افتتاحية 2025',v24RenderOpenBal,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">سجّل رصيد كل عميل ومورد ومالك منقول من سنة 2025. بيظهر في كشف الحساب باسم «رصيد افتتاحي منقول من 2025».</p><div id="ob-body"></div></div>`);
   v24AddPage('finance','reroute','🔀 تصحيح توجيه الحركات',v24RenderReroute,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">بينقل حركات عملاء التعبئة والتغليف (أحمد مصطفى، اسلام سليمان/سليمان بلاست، محمد صلاح/زاد، الشيف مصطفى) وبيع الكراتين من خزينة الحقن لأماكنها الصح، من غير ما تعيد أي شغل.</p><div id="rr-body"></div></div>`);
   v24AddPage('finance','fixcash','🧮 تطبيق تصحيحات الخزنة',v24RenderFix,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">تصحيحات مقارنة الخزنة بالشيتات (1/11): إضافة الناقص، حذف المكرر والزايد، وتوحيد المبالغ. بمعاينة قبل التنفيذ وزرار تراجع.</p><div id="fx-body"></div></div>`);
