@@ -208,7 +208,7 @@ tr:hover td{background:#fafaf8}
     <input id="login-username" placeholder="اسم المستخدم" autocomplete="username" onkeydown="if(event.key==='Enter')document.getElementById('login-password').focus()">
     <input id="login-password" type="password" placeholder="كلمة المرور" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()">
     <button onclick="doLogin()">🔓 دخول</button>
-    <div id="login-error"></div><div style="margin-top:8px;font-size:10px;text-align:center;color:#aaa">إصدار 06-11 • موردين التعبئة</div><div id="v24-login-sync" style="margin-top:10px;font-size:11px;text-align:center;color:#888"></div>
+    <div id="login-error"></div><div style="margin-top:8px;font-size:10px;text-align:center;color:#aaa">إصدار 07-12 • تقرير الأداء السنوي + مساهمة الاسطمبة</div><div id="v24-login-sync" style="margin-top:10px;font-size:11px;text-align:center;color:#888"></div>
   </div>
 </div>
 
@@ -8086,7 +8086,7 @@ function v24PasswordProblem(pw,username){
 }
 
 // ---------- الأدوار والصلاحيات ----------
-const V24_ROLE_LABELS={admin:'مدير — كل الصلاحيات',editor:'مُدخل بيانات',viewer:'مشاهدة فقط',limited:'مُدخل بيانات'};
+const V24_ROLE_LABELS={admin:'مدير — كل الصلاحيات',editor:'مُتحكم البيانات',viewer:'مشاهدة فقط',limited:'مُتحكم البيانات'};
 function v24Can(action){
   const u=currentUser; if(!u) return false;
   if(u.role==='admin') return true;
@@ -8203,7 +8203,7 @@ function renderUsersList(){
     <div class="user-row">
       <div>
         <strong>${u.name}</strong> <span style="color:var(--c-muted);font-size:11px">(${u.username})</span>
-        <div class="user-groups-badges"><span class="ug-badge" style="background:${u.role==='admin'?'#fde8d8':u.role==='viewer'?'#e6f0fa':'#eef5e6'};color:#555">${V24_ROLE_LABELS[u.role]||'مُدخل بيانات'}${u.role!=='admin'&&u.role!=='viewer'?(u.canDelete?' + حذف':''):''}</span>${u.role==='admin'?'':(u.groups||[]).map(g=>`<span class="ug-badge">${(APP_GROUPS.find(x=>x.id===g)||{}).label||g}</span>`).join('')}</div>
+        <div class="user-groups-badges"><span class="ug-badge" style="background:${u.role==='admin'?'#fde8d8':u.role==='viewer'?'#e6f0fa':'#eef5e6'};color:#555">${V24_ROLE_LABELS[u.role]||'مُتحكم البيانات'}${u.role!=='admin'&&u.role!=='viewer'?(u.canDelete?' + حذف':''):''}</span>${u.role==='admin'?'':(u.groups||[]).map(g=>`<span class="ug-badge">${(APP_GROUPS.find(x=>x.id===g)||{}).label||g}</span>`).join('')}</div>
       </div>
       <div style="display:flex;gap:4px;white-space:nowrap">
         <button class="btn" style="padding:4px 8px;font-size:11px" onclick="editUser(${u.id})">✏️</button>
@@ -8215,7 +8215,7 @@ function v24EnsureUserFormExtras(){
   if(document.getElementById('user-role')) return;
   const checks=document.getElementById('user-groups-checks');
   const wrap=document.createElement('div');
-  wrap.innerHTML=`<div class="form-row"><div class="form-group"><label>الدور</label><select id="user-role"><option value="editor">مُدخل بيانات</option><option value="viewer">مشاهدة فقط</option><option value="admin">مدير (كل الصلاحيات)</option></select></div>
+  wrap.innerHTML=`<div class="form-row"><div class="form-group"><label>الدور</label><select id="user-role"><option value="editor">مُتحكم البيانات</option><option value="viewer">مشاهدة فقط</option><option value="admin">مدير (كل الصلاحيات)</option></select></div>
   <div class="form-group" style="display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="user-candelete"> يسمح بالحذف (مالي/تجاري)</label></div></div>`;
   checks.parentNode.insertBefore(wrap,checks.previousElementSibling);
   document.getElementById('user-password').type='password';
@@ -8464,7 +8464,7 @@ function renderUsersList(){
     const ep=v24EffectivePages(u); const n=ep===null?'كل الصفحات':(ep.length+' صفحة');
     const gl=ep===null?[]:APP_GROUPS.filter(g=>g.id==='dashboard'?ep.includes('dashboard'):(GROUP_CONFIG[g.id]||{pages:[]}).pages.some(p=>ep.includes(p))).map(g=>g.label);
     return `<div class="user-row"><div><strong>${v24Esc(u.name)}</strong> <span style="color:var(--c-muted);font-size:11px">(${v24Esc(u.username)})</span>
-      <div class="user-groups-badges"><span class="ug-badge" style="background:${u.role==='admin'?'#fde8d8':u.role==='viewer'?'#e6f0fa':'#eef5e6'};color:#555">${V24_ROLE_LABELS[u.role]||'مُدخل بيانات'}${u.role!=='admin'&&u.role!=='viewer'?(u.canDelete?' + حذف':''):''}</span><span class="ug-badge">${n}</span>${gl.map(l=>`<span class="ug-badge">${l}</span>`).join('')}</div></div>
+      <div class="user-groups-badges"><span class="ug-badge" style="background:${u.role==='admin'?'#fde8d8':u.role==='viewer'?'#e6f0fa':'#eef5e6'};color:#555">${V24_ROLE_LABELS[u.role]||'مُتحكم البيانات'}${u.role!=='admin'&&u.role!=='viewer'?(u.canDelete?' + حذف':''):''}</span><span class="ug-badge">${n}</span>${gl.map(l=>`<span class="ug-badge">${l}</span>`).join('')}</div></div>
       <div style="display:flex;gap:4px;white-space:nowrap"><button class="btn" style="padding:4px 8px;font-size:11px" onclick="editUser(${u.id})">✏️</button><button class="btn" style="padding:4px 8px;font-size:11px;color:var(--c-danger)" onclick="deleteUser(${u.id})">🗑</button></div></div>`; }).join('');
 }
 function resetUserForm(){
