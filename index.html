@@ -9241,6 +9241,11 @@ function annPdf(){
     {heading:'التوصيات للسنة الجاية',head:['القسم','الأولوية','التوصية'],rows:L.recs.map(x=>[v24Esc(x.dept),x.sev>=3?'عالية':'متوسطة',v24Esc(x.text)])}
   ]);
 }
+// حفظ فواتير التعبئة: أي خطأ يظهر برسالة، ونجاح الحفظ يظهر بتأكيد
+(function(){
+  const wrap=(name,formId)=>{ const o=window[name]; if(typeof o!=='function') return; window[name]=function(){ try{ o.apply(this,arguments); }catch(e){ console.error(e); alert('حصل خطأ أثناء الحفظ: '+e.message); return; } const f=document.getElementById(formId); if(f&&!f.innerHTML.trim()&&typeof v24Toast==='function') v24Toast('✔ تم حفظ الفاتورة'); }; };
+  wrap('pkSaveSInv','pksi-form'); wrap('pkSavePurch','pkp-form');
+})();
 // ---------- تأسيس: بند لوحده في خزينة الحقن (مصروفات التأسيس — خارج التكاليف التشغيلية وخارج حسابات الملاك) ----------
 (function(){ if(!TREASURY_CATEGORIES.out.includes('تأسيس')) TREASURY_CATEGORIES.out.push('تأسيس'); })();
 const V24_ELEC_CAT='كهرباء ومياه وغاز';
@@ -10091,7 +10096,7 @@ function pkRenderPurch(){
 }
 function pkPayLbl(p){ const t=pkN(p.total), d=pkN(p.paid); const m=d>=t-0.005&&t>0?'cash':(d>0?'partial':'credit'); return ({cash:'<span style="color:#1a7f37">كاش</span>',partial:'<span style="color:#8a6d00">جزئي</span>',credit:'<span style="color:#b26a00">آجل</span>'})[m]; }
 function pkPurchView(id){
-  const p=V24D.pkPurch.find(x=>x.id===id); if(!p) return;
+  const p=V24D.pkPurch.find(x=>String(x.id)===String(id)); if(!p) return;
   document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table><div style="margin-top:6px;font-size:12px">طريقة الدفع: <b>${pkPayLbl(p)}</b> — المدفوع ${pkF(p.paid,2)} — المتبقي ${pkF(pkN(p.total)-pkN(p.paid),2)}</div>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
 }
 let pkPurchPaidTouched=false;
@@ -10112,7 +10117,7 @@ function pkPurchForm(r){
   <div class="form-row"><div class="form-group" style="flex:3"><label>ملاحظة</label><input id="pkp-note" value="${v24Esc(r.note||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSavePurch()">💾 حفظ الفاتورة وإضافة الأصناف للمخزن</button> <button class="btn" onclick="document.getElementById('pkp-form').innerHTML=''">إلغاء</button></div>`;
 }
-function pkPurchLine(l){ const it=pkItemById(l.itemId); return `<tr><td><input list="pkp-dl" class="pkl-item" style="width:100%" value="${v24Esc(it?it.name:'')}" onchange="pkPurchLineItem(this)"></td><td><input type="number" min="0" step="0.01" class="pkl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkPurchCalc()"></td><td><input type="number" min="0" step="0.01" class="pkl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkPurchCalc()"></td><td class="pkl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkPurchCalc()">✖</button></td></tr>`; }
+function pkPurchLine(l){ const it=pkItemById(l.itemId), lost=(!it&&l.itemId)?l.itemId:''; return `<tr><td><input list="pkp-dl" class="pkl-item" style="width:100%" ${lost?`data-lost="${v24Esc(String(lost))}"`:''} value="${v24Esc(it?it.name:(lost?'⚠ صنف محذوف #'+lost:''))}" onchange="pkPurchLineItem(this)"></td><td><input type="number" min="0" step="0.01" class="pkl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkPurchCalc()"></td><td><input type="number" min="0" step="0.01" class="pkl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkPurchCalc()"></td><td class="pkl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkPurchCalc()">✖</button></td></tr>`; }
 function pkPurchAddLine(){ document.querySelector('#pkp-lines tbody').insertAdjacentHTML('beforeend',pkPurchLine({})); }
 function pkPurchLineItem(inp){ const it=V24D.pkItems.find(i=>i.name===inp.value.trim()); if(!it) return; const tr=inp.closest('tr'); const p=tr.querySelector('.pkl-price'); if(!p.value&&it.cost) p.value=it.cost; pkPurchCalc(); }
 function pkPurchSupplierChanged(){ const s=v24v('pkp-supplier').trim(); const c=document.getElementById('pkp-cat'); if(c&&pkCostCats().includes(s)) c.value=s; }
@@ -10130,9 +10135,9 @@ function pkPurchMode(){
   pkPurchCalc();
 }
 function pkPurchNew(){ document.getElementById('pkp-form').innerHTML=pkPurchForm(); pkPurchMode(); }
-function pkPurchEdit(id){ const p=V24D.pkPurch.find(x=>x.id===id); if(!p||!v24Can('write')) return; document.getElementById('pkp-form').innerHTML=pkPurchForm({...p,ledger:!!p.ledgerId,ledgerCat:p.ledgerCat}); pkPurchMode(); document.getElementById('pkp-form').scrollIntoView({behavior:'smooth',block:'nearest'}); }
+function pkPurchEdit(id){ const p=V24D.pkPurch.find(x=>String(x.id)===String(id)); if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; } if(!p){ alert('الفاتورة مش موجودة'); return; } try{ document.getElementById('pkp-form').innerHTML=pkPurchForm({...p,id:p.id,lines:(Array.isArray(p.lines)&&p.lines.length?p.lines:[{}]),ledger:!!p.ledgerId,ledgerCat:p.ledgerCat}); }catch(e){ alert('تعذر فتح الفاتورة للتعديل: '+e.message); return; } pkPurchMode(); document.getElementById('pkp-form').scrollIntoView({behavior:'smooth',block:'nearest'}); }
 function pkPurchClean(pid){
-  V24D.pkStock=V24D.pkStock.filter(m=>m.purchId!==pid); V24D.pkLedger=V24D.pkLedger.filter(l=>l.purchId!==pid);
+  V24D.pkStock=V24D.pkStock.filter(m=>String(m.purchId)!==String(pid)); V24D.pkLedger=V24D.pkLedger.filter(l=>String(l.purchId)!==String(pid));
 }
 function pkSavePurch(){
   if(!v24Can('write')){alert('مفيش صلاحية تعديل');return;}
@@ -10141,6 +10146,7 @@ function pkSavePurch(){
   document.querySelectorAll('#pkp-lines tbody tr').forEach(tr=>{
     const nm=tr.querySelector('.pkl-item').value.trim(), qty=pkN(tr.querySelector('.pkl-qty').value), price=pkN(tr.querySelector('.pkl-price').value);
     if(!nm&&!qty&&!price) return; const it=V24D.pkItems.find(i=>i.name===nm);
+    const lost=tr.querySelector('.pkl-item').dataset.lost; if(!it&&lost&&/^⚠/.test(nm)){ if(!(qty>0)||price<0){ bad='كمية/سعر غير صحيح للصنف: '+nm; return; } lines.push({itemId:isNaN(Number(lost))?lost:Number(lost),qty,price}); return; }
     if(!it){ bad='صنف غير موجود في القائمة: '+nm; return; } if(!(qty>0)||price<0){ bad='كمية/سعر غير صحيح للصنف: '+nm; return; }
     lines.push({itemId:it.id,qty,price});
   });
@@ -10149,9 +10155,9 @@ function pkSavePurch(){
   const paid=mode==='cash'?total:(mode==='partial'?Math.round(pkN(v24v('pkp-paid'))*100)/100:0);
   if(!(total>0)){alert('إجمالي الفاتورة لازم يكون أكبر من صفر');return;}
   if(mode==='partial'&&!(paid>0&&paid<total-0.005)){alert('في «مدفوع جزئي» المبلغ المدفوع لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة');return;}
-  const id=parseInt(v24v('pkp-id'))||pkNextId(V24D.pkPurch), isEdit=!!parseInt(v24v('pkp-id'));
+  const idRaw=String(v24v('pkp-id')||'').trim(), oldP=idRaw?V24D.pkPurch.find(p=>String(p.id)===idRaw):null, id=oldP?oldP.id:(idRaw?(isNaN(Number(idRaw))?idRaw:Number(idRaw)):pkNextId(V24D.pkPurch)), isEdit=!!idRaw;
   const inv=v24v('pkp-inv').trim();
-  if(V24D.pkPurch.some(p=>p.id!==id&&inv&&p.invNo===inv&&p.supplier===supplier)&&!confirm('فاتورة بنفس الرقم والمورد موجودة قبل كده. تكمل؟')) return;
+  if(V24D.pkPurch.some(p=>String(p.id)!==String(id)&&inv&&p.invNo===inv&&p.supplier===supplier)&&!confirm('فاتورة بنفس الرقم والمورد موجودة قبل كده. تكمل؟')) return;
   // مورد جديد: يتضاف لحسابات موردين التعبئة عشان الفاتورة والدفعات يظهروا في حسابه
   if(!v24PsList().includes(supplier)){
     if(!confirm('«'+supplier+'» مش موجود في حسابات موردين التعبئة. تضيفه كمورد جديد؟')) return;
@@ -10163,14 +10169,14 @@ function pkSavePurch(){
   const rec={id,date,supplier,invNo:inv,lines,total,paid,payMode:mode,note:v24v('pkp-note').trim(),ledgerCat:pkCostCats().includes(supplier)?supplier:v24v('pkp-cat'),createdBy:v24Who()};
   lines.forEach(l=>{ V24D.pkStock.push({id:pkNextId(V24D.pkStock),date,itemId:l.itemId,type:'in',qty:l.qty,unitCost:l.price,reason:'شراء',ref:'فاتورة '+(inv||('#'+id))+' — '+supplier,purchId:id,createdBy:v24Who()}); const it=pkItemById(l.itemId); if(it) it.cost=l.price; });
   if(v24v('pkp-led')==='1'&&paid>0){ const lid=pkNextId(V24D.pkLedger); V24D.pkLedger.push({id:lid,date,kind:'cost',category:rec.ledgerCat,amount:paid,desc:'فاتورة شراء '+(inv||('#'+id))+' — '+supplier,ref:'مشتريات #'+id,purchId:id,createdBy:v24Who()}); rec.ledgerId=lid; }
-  const ix=V24D.pkPurch.findIndex(p=>p.id===id); if(ix>=0) V24D.pkPurch[ix]=rec; else V24D.pkPurch.push(rec);
+  const ix=V24D.pkPurch.findIndex(p=>String(p.id)===String(id)); if(ix>=0) V24D.pkPurch[ix]=rec; else V24D.pkPurch.push(rec);
   DB.save('pkPurch',V24D.pkPurch); pkSaveStockAll(); DB.save('pkLedger',V24D.pkLedger);
   document.getElementById('pkp-form').innerHTML=''; pkRenderPurch();
 }
 function pkPurchDel(id){
   if(!v24Can('delete')){alert('الحذف للمدير أو بصلاحية حذف');return;}
   const why=prompt('سبب الحذف (هتتشال الأصناف من المخزن ومصروف الخزنة المرتبط):'); if(!why) return;
-  V24.reason=why; pkPurchClean(id); V24D.pkPurch=V24D.pkPurch.filter(p=>p.id!==id);
+  V24.reason=why; pkPurchClean(id); V24D.pkPurch=V24D.pkPurch.filter(p=>String(p.id)!==String(id));
   DB.save('pkPurch',V24D.pkPurch); DB.save('pkStock',V24D.pkStock); DB.save('pkLedger',V24D.pkLedger); V24.reason=''; pkRenderPurch();
 }
 
@@ -10917,7 +10923,7 @@ const _pkSavePurchOrig=pkSavePurch;
 pkSavePurch=function(){
   if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; }
   const names=[...new Set([...document.querySelectorAll('#pkp-lines tbody tr')].map(tr=>{ const q=tr.querySelector('.pkl-item'); return q?q.value.replace(/\s+/g,' ').trim():''; }).filter(Boolean))];
-  const missing=names.filter(n=>!V24D.pkItems.some(i=>i.name===n));
+  const missing=names.filter(n=>!/^⚠/.test(n)&&!V24D.pkItems.some(i=>i.name===n));
   if(missing.length){
     if(!confirm('الأصناف دي مش موجودة في المخزن:\n• '+missing.join('\n• ')+'\n\nأضيفها كأصناف جديدة وأكمل الحفظ؟')) return;
     missing.forEach(n=>{ const unitEl=null; V24D.pkItems.push({id:pkNextId(V24D.pkItems),name:n,group:'خامات تعبئة',unit:'',cost:0,minQty:0,note:'أُضيف من فاتورة شراء',createdBy:v24Who()}); });
@@ -11858,7 +11864,7 @@ window.pkSIOld={};
 const pkR2=x=>Math.round((+x||0)*100)/100;
 const pkNum=x=>String(pkR2(x));
 function pkSINextNo(){ let m=0; V24D.pkSInv.forEach(p=>{ const n=parseInt(String(p.no||'').replace(/\D/g,''))||0; if(n>m) m=n; }); return 'PK-'+String(m+1).padStart(4,'0'); }
-function pkSICustBalance(c,exceptInv){ let b=0; V24D.pkAcct.filter(a=>a.customer===c&&(!exceptInv||a.saleInvId!==exceptInv)).forEach(a=>{ b+=pkDebitOf(a)-pkCreditOf(a); }); return pkR2(b); }
+function pkSICustBalance(c,exceptInv){ let b=0; V24D.pkAcct.filter(a=>a.customer===c&&(!exceptInv||String(a.saleInvId)!==String(exceptInv))).forEach(a=>{ b+=pkDebitOf(a)-pkCreditOf(a); }); return pkR2(b); }
 function pkSILastPrice(cust,itemId){
   const list=V24D.pkSInv.filter(p=>p.customer===cust).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id-a.id);
   for(const p of list){ const l=p.lines.find(x=>String(x.itemId)===String(itemId)); if(l) return l.price; }
@@ -11894,7 +11900,7 @@ function pkSIForm(r){
   <div class="form-row"><div class="form-group"><label>الخزنة / الحساب اللي استلم المحصّل (بيتفعّل مع الكاش أو المحصّل الجزئي)</label><select id="pksi-account"><option value="">اختر الخزنة...</option>${accs.map(a=>`<option value="${v24Esc(a)}" ${a===r.account?'selected':''}>${v24Esc(a)}</option>`).join('')}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pksi-note" value="${v24Esc(r.note||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSaveSInv()">💾 حفظ الفاتورة</button> <button class="btn" onclick="document.getElementById('pksi-form').innerHTML=''">إلغاء</button></div>`;
 }
-function pkSILine(l){ const it=l.itemId?pkItemById(l.itemId):null; return `<tr><td><input list="pksi-dl" class="pksl-item" style="width:100%" value="${v24Esc(it?it.name:'')}" onchange="pkSILineItem(this)"></td><td class="pksl-bal" style="font-size:12px;color:#666;white-space:nowrap">—</td><td><input type="number" min="0" step="0.01" class="pksl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkSICalc()"></td><td><input type="number" min="0" step="0.01" class="pksl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkSICalc()"></td><td class="pksl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkSICalc()">✖</button></td></tr>`; }
+function pkSILine(l){ const it=l.itemId?pkItemById(l.itemId):null, lost=(!it&&l.itemId)?l.itemId:''; return `<tr><td><input list="pksi-dl" class="pksl-item" style="width:100%" ${lost?`data-lost="${v24Esc(String(lost))}"`:''} value="${v24Esc(it?it.name:(lost?'⚠ صنف محذوف #'+lost:''))}" onchange="pkSILineItem(this)"></td><td class="pksl-bal" style="font-size:12px;color:#666;white-space:nowrap">—</td><td><input type="number" min="0" step="0.01" class="pksl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkSICalc()"></td><td><input type="number" min="0" step="0.01" class="pksl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkSICalc()"></td><td class="pksl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkSICalc()">✖</button></td></tr>`; }
 function pkSIAddLine(){ document.querySelector('#pksi-lines tbody').insertAdjacentHTML('beforeend',pkSILine({})); }
 function pkSILineItem(inp){
   const it=V24D.pkItems.find(i=>i.name===inp.value.trim()); if(!it) { pkSICalc(); return; }
@@ -11929,12 +11935,13 @@ function pkSICalc(){
 }
 function pkSINew(){ window.pkSIOld={}; document.getElementById('pksi-form').innerHTML=pkSIForm({date:today(),customer:'',no:pkSINextNo(),lines:[{}],paid:'',account:'',note:''}); pkSIMode(); pkSICustBal(); }
 function pkSIEdit(id){
-  const p=V24D.pkSInv.find(x=>x.id===id); if(!p||!v24Can('write')) return;
+  const p0=V24D.pkSInv.find(x=>String(x.id)===String(id)); if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; } if(!p0){ alert('الفاتورة مش موجودة'); return; }
+  const p={...p0,lines:(Array.isArray(p0.lines)&&p0.lines.length?p0.lines:[{}])};
   window.pkSIOld={}; p.lines.forEach(l=>{ window.pkSIOld[l.itemId]=(window.pkSIOld[l.itemId]||0)+pkN(l.qty); });
-  const el=document.getElementById('pksi-form'); el.innerHTML=pkSIForm(p); pkSIMode(); pkSICustBal(); el.scrollIntoView({behavior:'smooth',block:'nearest'});
+  const el=document.getElementById('pksi-form'); try{ el.innerHTML=pkSIForm(p); }catch(e){ alert('تعذر فتح الفاتورة للتعديل: '+e.message); return; } pkSIMode(); pkSICustBal(); el.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 // ---------- الحفظ ----------
-function pkSIClean(pid){ V24D.pkStock=V24D.pkStock.filter(m=>m.saleInvId!==pid); V24D.pkAcct=V24D.pkAcct.filter(a=>a.saleInvId!==pid); }
+function pkSIClean(pid){ V24D.pkStock=V24D.pkStock.filter(m=>String(m.saleInvId)!==String(pid)); V24D.pkAcct=V24D.pkAcct.filter(a=>String(a.saleInvId)!==String(pid)); }
 function pkSaveSInv(){
   if(!v24Can('write')){alert('مفيش صلاحية تعديل');return;}
   const date=v24v('pksi-date'), customer=v24v('pksi-cust').trim(), no=v24v('pksi-no').trim();
@@ -11944,6 +11951,7 @@ function pkSaveSInv(){
   document.querySelectorAll('#pksi-lines tbody tr').forEach(tr=>{
     const nm=tr.querySelector('.pksl-item').value.trim(), qty=pkN(tr.querySelector('.pksl-qty').value), price=pkN(tr.querySelector('.pksl-price').value);
     if(!nm&&!qty&&!price) return; const it=V24D.pkItems.find(i=>i.name===nm);
+    const lost=tr.querySelector('.pksl-item').dataset.lost; if(!it&&lost&&/^⚠/.test(nm)){ if(!(qty>0)||price<0){ bad='كمية/سعر غير صحيح للصنف: '+nm; return; } lines.push({itemId:isNaN(Number(lost))?lost:Number(lost),qty,price}); return; }
     if(!it){ bad='صنف غير موجود في القائمة: '+nm; return; }
     if(!(qty>0)||price<0){ bad='كمية/سعر غير صحيح للصنف: '+nm; return; }
     lines.push({itemId:it.id,qty,price});
@@ -11953,9 +11961,10 @@ function pkSaveSInv(){
   const paid=mode==='cash'?total:(mode==='partial'?pkR2(pkN(v24v('pksi-paid'))):0);
   if(!(total>0)){alert('إجمالي الفاتورة لازم يكون أكبر من صفر');return;}
   if(mode==='partial'&&!(paid>0&&paid<total-0.005)){alert('في «محصّل جزئي» المبلغ المحصّل لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة');return;}
-  if(mode!=='credit'&&!account){alert('اختر الخزنة / الحساب اللي استلم المبلغ المحصّل (إلزامي)');return;}
-  const eid=parseInt(v24v('pksi-id'))||0, id=eid||pkNextId(V24D.pkSInv), oldRec=eid?V24D.pkSInv.find(p=>p.id===eid):null;
-  if(V24D.pkSInv.some(p=>p.id!==id&&p.no===no)){alert('رقم الفاتورة ده مستخدم قبل كده');return;}
+  const eidRaw=String(v24v('pksi-id')||'').trim(), oldRec=eidRaw?V24D.pkSInv.find(p=>String(p.id)===eidRaw):null, eid=eidRaw?(oldRec?oldRec.id:eidRaw):0, id=eid||pkNextId(V24D.pkSInv);
+  const legacyNoAcct=!!(oldRec&&!oldRec.account&&pkN(oldRec.paid)>0&&Math.abs(pkR2(pkN(oldRec.paid))-paid)<0.005);   // فاتورة قديمة اتحصّلت قبل ما حقل «الخزنة» يتضاف — تتعدل من غير ما نجبر اختيار حساب طالما المبلغ المحصّل ما اتغيرش
+  if(mode!=='credit'&&!account&&!legacyNoAcct){alert('اختر الخزنة / الحساب اللي استلم المبلغ المحصّل (إلزامي)');return;}
+  const dupNo=V24D.pkSInv.find(p=>String(p.id)!==String(id)&&String(p.no)===String(no)); if(dupNo){alert('رقم الفاتورة «'+no+'» مستخدم في فاتورة تانية (العميل: '+(dupNo.customer||'—')+' — بتاريخ '+(dupNo.date||'—')+'). غيّر الرقم وجرّب تاني.');return;}
   if(!pkCustomers().includes(customer)&&!confirm('«'+customer+'» مش موجود في حسابات العملاء. تضيفه كعميل جديد؟')) return;
   // تنبيه لو الكمية أكبر من رصيد المخزن (مش بيمنع — بس الرصيد هيبقى سالب)
   const st=pkAllStats(), oldMap={}; if(oldRec) oldRec.lines.forEach(l=>{ oldMap[l.itemId]=(oldMap[l.itemId]||0)+pkN(l.qty); });
@@ -11974,26 +11983,26 @@ function pkSaveSInv(){
     V24D.pkAcct.push({id:pkNextAcctId(),date,customer,kind:'sale_credit',amount:total,ref:no,note:note0,saleInvId:id,createdBy:who});
     if(paid>0) V24D.pkAcct.push({id:pkNextAcctId(),date,customer,kind:'receipt',amount:paid,ref:no,note:'دفعة عند البيع — فاتورة '+no,account,saleInvId:id,createdBy:who});
   }
-  const ix=V24D.pkSInv.findIndex(p=>p.id===id); if(ix>=0) V24D.pkSInv[ix]=rec; else V24D.pkSInv.push(rec);
+  const ix=V24D.pkSInv.findIndex(p=>String(p.id)===String(id)); if(ix>=0) V24D.pkSInv[ix]=rec; else V24D.pkSInv.push(rec);
   DB.save('pkSInv',V24D.pkSInv); DB.save('pkStock',V24D.pkStock); DB.save('pkAcct',V24D.pkAcct);
   document.getElementById('pksi-form').innerHTML=''; window.pkSIOld={}; pkRenderSInv();
 }
 function pkSIDel(id){
   if(!v24Can('delete')){alert('الحذف للمدير أو بصلاحية حذف');return;}
   const why=prompt('سبب الحذف (هتتشال حركات حساب العميل وصرف المخزن المرتبطة بالفاتورة):'); if(!why) return;
-  V24.reason=why; pkSIClean(id); V24D.pkSInv=V24D.pkSInv.filter(p=>p.id!==id);
+  V24.reason=why; pkSIClean(id); V24D.pkSInv=V24D.pkSInv.filter(p=>String(p.id)!==String(id));
   DB.save('pkSInv',V24D.pkSInv); DB.save('pkStock',V24D.pkStock); DB.save('pkAcct',V24D.pkAcct); V24.reason=''; pkRenderSInv();
 }
 // ---------- عرض وطباعة ----------
 function pkSIView(id){
-  const p=V24D.pkSInv.find(x=>x.id===id); if(!p) return;
+  const p=V24D.pkSInv.find(x=>String(x.id)===String(id)); if(!p) return;
   const rows=p.lines.map((l,i)=>{ const it=pkItemById(l.itemId); return `<tr><td>${i+1}</td><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('');
   const el=document.getElementById('pksi-form'); const rem=pkR2(pkN(p.total)-pkN(p.paid));
   el.innerHTML=`<div class="v24-card"><b>فاتورة ${v24Esc(p.no)} — ${v24Esc(p.customer)} — ${v24Esc(p.date)}</b><div style="overflow:auto;margin-top:6px"><table class="v24-table"><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="4">الإجمالي</th><th>${pkF(p.total,2)}</th></tr><tr><th colspan="4">طريقة الدفع</th><th>${({credit:'آجل',cash:'كاش',partial:'محصّل جزئي'})[p.payMode||(pkN(p.paid)>=pkN(p.total)-0.005?'cash':(pkN(p.paid)>0?'partial':'credit'))]}</th></tr><tr><th colspan="4">المدفوع${p.account?' ('+v24Esc(p.account)+')':''}</th><th>${pkF(p.paid,2)}</th></tr><tr><th colspan="4">المتبقي</th><th>${pkF(rem,2)}</th></tr></tfoot></table></div>${p.note?`<div style="font-size:12px;color:#666;margin-top:6px">${v24Esc(p.note)}</div>`:''}<div style="margin-top:8px"><button class="btn btn-primary" onclick="pkSIPrint(${p.id})">🖨 طباعة</button> <button class="btn" onclick="document.getElementById('pksi-form').innerHTML=''">إغلاق</button></div></div>`;
   el.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function pkSIPrint(id){
-  const p=V24D.pkSInv.find(x=>x.id===id); if(!p){alert('الفاتورة مش موجودة');return;}
+  const p=V24D.pkSInv.find(x=>String(x.id)===String(id)); if(!p){alert('الفاتورة مش موجودة');return;}
   const esc=v24Esc, rem=pkR2(pkN(p.total)-pkN(p.paid)), bal=pkSICustBalance(p.customer);
   const rows=p.lines.map((l,i)=>{ const it=pkItemById(l.itemId); return `<tr><td>${i+1}</td><td>${esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('');
   const pw=window.open('','_blank'); if(!pw){alert('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة للموقع وجرّب تاني');return;}
