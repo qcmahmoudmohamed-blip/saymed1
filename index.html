@@ -900,6 +900,9 @@ tr:hover td{background:#fafaf8}
       <select id="acc-stmt-year" onchange="renderStatement()" style="height:38px">
         <option value="">كل السنين</option>
       </select>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px">من <input type="date" id="acc-stmt-from" onchange="renderStatement()" style="height:38px"></label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px">إلى <input type="date" id="acc-stmt-to" onchange="renderStatement()" style="height:38px"></label>
+      <button class="btn" onclick="stmtClearRange('acc')" style="height:38px" title="رجوع لاختيار السنة">✖ مسح الفترة</button>
       <button class="btn btn-primary" onclick="printStatement()" style="height:38px">🖨️ طباعة الكشف</button>
       <button class="btn" onclick="archiveClientStatement(this)" style="height:38px">📦 أرشفة PDF</button>
     </div>
@@ -941,6 +944,9 @@ tr:hover td{background:#fafaf8}
       <select id="sup-stmt-year" onchange="renderSupplierStatement()" style="height:38px">
         <option value="">كل السنين</option>
       </select>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px">من <input type="date" id="sup-stmt-from" onchange="renderSupplierStatement()" style="height:38px"></label>
+      <label style="font-size:12px;display:flex;align-items:center;gap:4px">إلى <input type="date" id="sup-stmt-to" onchange="renderSupplierStatement()" style="height:38px"></label>
+      <button class="btn" onclick="stmtClearRange('sup')" style="height:38px" title="رجوع لاختيار السنة">✖ مسح الفترة</button>
       <button class="btn btn-primary" onclick="printSupplierStatement()" style="height:38px">🖨️ طباعة الكشف</button>
       <button class="btn" onclick="archiveSupplierStatement(this)" style="height:38px">📦 أرشفة PDF</button>
     </div>
@@ -987,6 +993,9 @@ tr:hover td{background:#fafaf8}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn" onclick="openInvSettingsModal()" style="height:38px">⚙️ إعدادات المخزون</button>
       <button class="btn btn-primary" onclick="printInventory()" style="height:38px">🖨️ طباعة الكشف</button>
+      <select id="inv-cons-mode" onchange="invSetCons()" style="padding:6px 10px" title="طريقة حساب استهلاك الخامة في رصيدها"><option value="auto">الاستهلاك: المسحوب فعلياً، وإلا النظري</option><option value="actual">الاستهلاك: المسحوب فعلياً فقط (الموردة − المسحوبة)</option></select>
+      <label style="font-size:12px"><input type="checkbox" id="inv-net-ret" onchange="invSetCons()"> اخصم مرتجعات الموردين</label>
+      <span id="inv-cons-hint" style="font-size:11px;color:#888;flex-basis:100%"></span>
       <label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="inv-pdf-nz" checked> الأصناف برصيد فقط</label>
       <button class="btn btn-primary" onclick="invSavePdf()" style="height:38px">📄 حفظ PDF</button>
     </div>
@@ -2780,7 +2789,7 @@ function showGroupPage(group, page){
 const PAGE_RENDERS={dashboard:renderDashboard,equipment:renderEquipment,maintenance:renderWO,parts:renderParts,
     preventive:renderPM,production:renderProduction,reports:renderReports,analytics:renderAnalyticsPage,
     costs:renderCosts,technicians:renderTech,targets:renderTargets,purchases:renderPurchases,
-    sales:renderSales,accounts:renderAccounts,inventory:renderInventory,financials:renderFinancials,
+    sales:renderSales,accounts:renderAccounts,inventory:function(){ return renderInventory.apply(this,arguments); },financials:renderFinancials,
     'pm-annual':renderPMAnnualReport,handling:renderHandlingPage,archive:renderArchivePage,
     treasury:renderTreasuryPage,supAccounts:renderSupplierAccounts};
 
@@ -5468,7 +5477,8 @@ function archiveClientStatement(btn){
   if(!client){alert('اختر عميل أولاً');return;}
   const content=document.getElementById('stmt-print-area');
   if(!content){alert('ماكنش فيه كشف لأرشفته');return;}
-  archiveReportPDF('client_statement','📄 كشف حساب — '+client+(year?' — سنة '+year:''),content.innerHTML,{_btn:btn,client,year});
+  const f=v24v('acc-stmt-from'), t=v24v('acc-stmt-to');
+  archiveReportPDF('client_statement','📄 كشف حساب — '+client+((f||t)?' — من '+(f||'البداية')+' إلى '+(t||'اليوم'):(year?' — سنة '+year:'')),content.innerHTML,{_btn:btn,client,year,from:f,to:t});
 }
 
 // ===== PAYMENTS =====
@@ -9265,6 +9275,99 @@ function pkSIFixDup(){
 }
 const _pkRenderSInv0=pkRenderSInv;
 pkRenderSInv=function(){ _pkRenderSInv0.apply(this,arguments); const b=document.getElementById('pksi-fixdup'); if(b){ const n=pkSIDupGroups().length; b.style.display=(n&&currentUser&&currentUser.role==='admin')?'':'none'; b.textContent='🔢 تصحيح أرقام مكررة ('+n+')'; } };
+// ===== معادلة رصيد الخامة: اختيار طريقة الاستهلاك =====
+// auto (الحالي): المسحوب فعلياً لو متسجل، وإلا الاستهلاك النظري (قطع × وزن المنتج)
+// actual: رصيد الخامة = الافتتاحي + الموردة (المرتبطة بالخامة) − المسحوب فعلياً للإنتاج فقط. اختياري: خصم مرتجعات الموردين.
+(function(){
+  const _rb=calcRawBalance;
+  calcRawBalance=function(n){
+    const r=_rb(n), mode=v24Cfg('rawConsMode','auto'), net=!!v24Cfg('rawNetReturns',false);
+    const rows=production.filter(p=>p.material===n), drawn=rows.reduce((t,p)=>t+(Number(p.matDrawnKg)||0),0), withDrawn=rows.filter(p=>Number(p.matDrawnKg)>0).length;
+    r.drawnKg=drawn; r.cover=rows.length?withDrawn/rows.length:1; r.rowsN=rows.length;
+    let cons=r.consumed, pur=r.purQty;
+    if(mode==='actual') cons=drawn;
+    if(net){ const ret=purchaseReturns.filter(x=>String(x.item||'').trim()===String(n).trim()).reduce((t,x)=>t+(Number(x.qty)||0),0); r.retQty=ret; pur=pur-ret; }
+    if(cons!==r.consumed||pur!==r.purQty){ r.balance+=(pur-r.purQty)-(cons-r.consumed); r.consumed=cons; r.purQty=pur; }
+    return r;
+  };
+  const _ri=renderInventory;
+  renderInventory=function(){ _ri.apply(this,arguments); try{ invConsInit(); }catch(e){ console.warn(e); } };
+})();
+function invConsInit(){
+  const m=document.getElementById('inv-cons-mode'); if(!m) return;
+  m.value=v24Cfg('rawConsMode','auto'); document.getElementById('inv-net-ret').checked=!!v24Cfg('rawNetReturns',false);
+  const rows=production.filter(p=>p.material), w=rows.filter(p=>Number(p.matDrawnKg)>0).length, pct=rows.length?Math.round(w/rows.length*100):0;
+  const low=invGetAllMaterials().filter(x=>{ const b=calcRawBalance(x); return b.rowsN>0&&b.cover<0.8; });
+  document.getElementById('inv-cons-hint').innerHTML='تغطية «الخامة المسحوبة» في سجلات الإنتاج: <b style="color:'+(pct>=90?'#0f7b3a':'#b42318')+'">'+pct+'%</b>'+(low.length?' — ناقصة في: '+low.slice(0,4).map(v24Esc).join('، '):'')+(m.value==='actual'&&pct<90?' ⚠️ الرصيد هيطلع أعلى من الحقيقي لحد ما تسجل المسحوب في كل سجل':'');
+}
+function invSetCons(){ v24SetCfg('rawConsMode',v24v('inv-cons-mode')||'auto'); v24SetCfg('rawNetReturns',!!document.getElementById('inv-net-ret').checked); renderInventory(); }
+function stmtClearRange(w){ ['from','to'].forEach(k=>{ const e=document.getElementById(w+'-stmt-'+k); if(e) e.value=''; }); if(w==='acc') renderStatement(); else renderSupplierStatement(); }
+// ===== طباعة بريمير باك: ترويسة موحدة (فاتورة شراء + كشف عميل + كشف مورد) =====
+function pkPrintDoc(docTitle,metaHtml,bodyHtml){
+  const pw=window.open('','_blank'); if(!pw){ alert('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة للموقع وجرّب تاني'); return; }
+  const e=v24Esc;
+  pw.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>${e(PK_INV_COMPANY)} — ${e(docTitle)}</title><style>
+  @page{size:A4;margin:12mm}*{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#fff;color:#2c2c2a;direction:rtl;font-size:13px;padding:8px}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #b8892d;padding-bottom:12px;margin-bottom:16px}
+  .co{font-size:26px;font-weight:700;color:#14284b}.ttl{font-size:20px;font-weight:700;text-align:left}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;margin-bottom:16px}.meta div{padding:8px 10px;background:#f5f5f0;border-radius:4px}.meta b{color:#666;font-weight:600;margin-left:6px}
+  table{width:100%;border-collapse:collapse;margin-top:6px}th,td{padding:7px 8px;border:1px solid #d3d1c7;text-align:right}th{background:#f5f5f0;font-weight:700}
+  tfoot td{font-weight:700;background:#fafaf7}.tot{margin-top:14px;display:flex;justify-content:flex-start}.tot table{width:320px}.tot td{font-weight:700}
+  .notes{margin-top:14px;font-size:12px;color:#555}.sign{display:flex;justify-content:space-between;margin-top:60px;font-size:13px}.sign div{width:40%;border-top:1px solid #888;padding-top:6px;text-align:center}
+  </style></head><body><div class="head"><div class="co">${e(PK_INV_COMPANY)}</div><div class="ttl">${e(docTitle)}<div style="font-size:12px;font-weight:400;color:#666;margin-top:4px">تاريخ الطباعة: ${today()}</div></div></div>${metaHtml}${bodyHtml}<script>window.print()<\/script></body></html>`);
+  pw.document.close();
+}
+function pkPurchPrint(id){
+  const p=V24D.pkPurch.find(x=>String(x.id)===String(id)); if(!p){ alert('الفاتورة مش موجودة'); return; }
+  const e=v24Esc, rem=pkR2(pkN(p.total)-pkN(p.paid));
+  const rows=(p.lines||[]).map((l,i)=>{ const it=pkItemById(l.itemId); return `<tr><td>${i+1}</td><td>${e(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(pkN(l.qty)*pkN(l.price),2)}</td></tr>`; }).join('');
+  const meta=`<div class="meta"><div><b>المورد:</b>${e(p.supplier)}</div><div><b>التاريخ:</b>${e(p.date)}</div><div><b>رقم فاتورة المورد:</b>${e(p.invNo||'—')}</div><div><b>طريقة الدفع:</b>${({cash:'كاش',partial:'جزئي',credit:'آجل'})[(pkN(p.paid)>=pkN(p.total)-0.005&&pkN(p.total)>0)?'cash':(pkN(p.paid)>0?'partial':'credit')]}</div></div>`;
+  const body=`<table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
+   <div class="tot"><table><tr><td>إجمالي الفاتورة</td><td>${pkF(p.total,2)}</td></tr><tr><td>المدفوع</td><td>${pkF(p.paid,2)}</td></tr><tr><td>المتبقي</td><td>${pkF(rem,2)}</td></tr></table></div>${p.note?`<div class="notes">ملاحظات: ${e(p.note)}</div>`:''}<div class="sign"><div>توقيع المورد</div><div>توقيع المسؤول</div></div>`;
+  pkPrintDoc('فاتورة شراء'+(p.invNo?' — '+p.invNo:''),meta,body);
+}
+function pkPrintStatement(){
+  const c=pkStmCust; if(!c){ alert('اختر عميل أولاً'); return; }
+  const from=v24v('pk-st-from'), to=v24v('pk-st-to'), e=v24Esc;
+  const all=pkSortAcct(V24D.pkAcct.filter(a=>a.customer===c)); let bal=0,before=0,dS=0,cS=0; const rows=[];
+  all.forEach(a=>{ const d=pkDebitOf(a), cr=pkCreditOf(a); bal+=d-cr; if(from&&a.date<from){ before=bal; return; } if(to&&a.date>to) return; dS+=d; cS+=cr; rows.push({a,d,cr,bal}); });
+  const last=rows.length?rows[rows.length-1].bal:before, per=(from||to)?('من '+(from||'أول حركة')+' إلى '+(to||'اليوم')):'كل الفترات';
+  const meta=`<div class="meta"><div><b>العميل:</b>${e(c)}</div><div><b>الفترة:</b>${per}</div></div>`;
+  const body=`<table><thead><tr><th>#</th><th>التاريخ</th><th>الحركة</th><th>رقم</th><th>عليه (مدين)</th><th>له (دائن)</th><th>الرصيد</th><th>ملاحظات</th></tr></thead><tbody>
+   ${from?`<tr style="background:#f5f5f0"><td></td><td>${e(from)}</td><td colspan="4">رصيد قبل الفترة</td><td>${pkF(before,2)}</td><td></td></tr>`:''}
+   ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${e(r.a.date)}</td><td>${e(PK_KINDS[r.a.kind]||'')}</td><td>${e(r.a.ref||'')}</td><td>${r.d?pkF(r.d,2):'—'}</td><td>${r.cr?pkF(r.cr,2):'—'}</td><td>${pkF(r.bal,2)}</td><td>${e(r.a.note||'')}</td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center">لا توجد حركات في الفترة</td></tr>'}
+   </tbody><tfoot><tr><td colspan="4">الإجمالي</td><td>${pkF(dS,2)}</td><td>${pkF(cS,2)}</td><td>${pkF(last,2)}</td><td>${last>0?'مستحق على العميل':last<0?'مستحق للعميل':'مسدد'}</td></tr></tfoot></table>`;
+  pkPrintDoc('كشف حساب عميل',meta,body);
+}
+// كشف مورد التعبئة بفترة من/إلى (الرصيد قبل الفترة بيترحّل) + طباعة بترويسة بريمير باك
+function pkPsStmData(sup){
+  const d=v24PsRows(sup), from=(document.getElementById('ps-st-from')||{}).value||'', to=(document.getElementById('ps-st-to')||{}).value||'';
+  let before=0, plus=0, minus=0; const rows=[];
+  d.rows.forEach(r=>{ if(from&&r.date<from){ before=r.run; return; } if(to&&r.date>to) return; plus+=r.plus||0; minus+=r.minus||0; rows.push(r); });
+  return {rows,before,plus,minus,last:rows.length?rows[rows.length-1].run:before,from,to};
+}
+v24PsStatement=function(s){
+  const D=pkPsStmData(s), f=x=>fmt(Math.round(x*100)/100), w=v24Can('write');
+  document.getElementById('ps-stm').innerHTML=`<div class="v24-card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b>كشف حساب: ${v24Esc(s)}</b><span style="flex:1"></span>
+   <label style="font-size:12px">من <input type="date" id="ps-st-from" value="${D.from}" onchange="v24PsStatement(v24PsSel)"></label><label style="font-size:12px">إلى <input type="date" id="ps-st-to" value="${D.to}" onchange="v24PsStatement(v24PsSel)"></label>
+   <button class="btn" style="padding:2px 8px;font-size:11px" onclick="v24PsSel=null;v24RenderPkSup()">إغلاق</button> <button class="btn" style="padding:2px 8px;font-size:11px" onclick="pkPrintPsStatement()">🖨️ طباعة / PDF</button></div>
+   <div style="overflow:auto;margin-top:6px"><table class="v24-table"><thead><tr><th>التاريخ</th><th>البيان</th><th>عليه (مشتريات)</th><th>له (دفعات)</th><th>الرصيد</th><th></th></tr></thead><tbody>
+   ${D.from?`<tr style="background:#f5f5f0"><td>${D.from}</td><td>رصيد قبل الفترة</td><td></td><td></td><td>${f(D.before)}</td><td></td></tr>`:''}
+   ${D.rows.map(r=>`<tr><td>${r.date==='0000'?'':r.date}</td><td style="font-size:11px">${v24Esc(r.label)}</td><td>${r.plus?f(r.plus):''}</td><td>${r.minus?f(r.minus):''}</td><td>${f(r.run)}</td><td>${r.eid&&w?`<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="v24PsDelEntry(${r.eid})">🗑</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" style="text-align:center;color:#888;padding:12px">لا توجد حركات في الفترة</td></tr>'}
+   <tr style="font-weight:700;background:#f5f5f0"><td colspan="2">الإجمالي</td><td>${f(D.plus)}</td><td>${f(D.minus)}</td><td>${f(D.last)}</td><td></td></tr></tbody></table></div></div>`;
+};
+function pkPrintPsStatement(){
+  const s=v24PsSel; if(!s){ alert('اختر مورد أولاً'); return; }
+  const D=pkPsStmData(s), f=x=>fmt(Math.round(x*100)/100), e=v24Esc, per=(D.from||D.to)?('من '+(D.from||'أول حركة')+' إلى '+(D.to||'اليوم')):'كل الفترات';
+  const meta=`<div class="meta"><div><b>المورد:</b>${e(s)}</div><div><b>الفترة:</b>${per}</div></div>`;
+  const body=`<table><thead><tr><th>التاريخ</th><th>البيان</th><th>عليه (مشتريات)</th><th>له (دفعات)</th><th>الرصيد</th></tr></thead><tbody>
+   ${D.from?`<tr style="background:#f5f5f0"><td>${e(D.from)}</td><td>رصيد قبل الفترة</td><td></td><td></td><td>${f(D.before)}</td></tr>`:''}
+   ${D.rows.map(r=>`<tr><td>${r.date==='0000'?'':e(r.date)}</td><td>${e(r.label)}</td><td>${r.plus?f(r.plus):''}</td><td>${r.minus?f(r.minus):''}</td><td>${f(r.run)}</td></tr>`).join('')||'<tr><td colspan="5" style="text-align:center">لا توجد حركات في الفترة</td></tr>'}
+   </tbody><tfoot><tr><td colspan="2">الإجمالي</td><td>${f(D.plus)}</td><td>${f(D.minus)}</td><td>${f(D.last)}</td></tr></tfoot></table>
+   <div class="tot"><table><tr><td>${D.last>0?'مستحق للمورد':D.last<0?'رصيد لنا عند المورد':'الحساب متسوّي'}</td><td>${f(Math.abs(D.last))}</td></tr></table></div>`;
+  pkPrintDoc('كشف حساب مورد',meta,body);
+}
 // حفظ فواتير التعبئة: أي خطأ يظهر برسالة، ونجاح الحفظ يظهر بتأكيد
 (function(){
   const wrap=(name,formId)=>{ const o=window[name]; if(typeof o!=='function') return; window[name]=function(){ try{ o.apply(this,arguments); }catch(e){ console.error(e); alert('حصل خطأ أثناء الحفظ: '+e.message); return; } const f=document.getElementById(formId); if(f&&!f.innerHTML.trim()&&typeof v24Toast==='function') v24Toast('✔ تم حفظ الفاتورة'+(name==='pkSaveSInv'&&window.__pkLastNo?' — رقم '+window.__pkLastNo:'')); }; };
@@ -9944,7 +10047,7 @@ function pkRenderStatement(){
     if(from&&a.date<from){ before=bal; return; } if(to&&a.date>to) return;
     dSum+=d; cSum+=cr; rows.push({a,d,cr,bal}); });
   const last=rows.length?rows[rows.length-1].bal:before; const w=v24Can('write');
-  document.getElementById('pk-acc-stm').innerHTML=`<div class="v24-card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><button class="btn" onclick="pkCloseStatement()">⬅ كل العملاء</button><b style="font-size:15px">كشف حساب: ${v24Esc(c)}</b><span style="flex:1"></span><label style="font-size:12px">من <input type="date" id="pk-st-from" value="${from}" onchange="pkRenderStatement()"></label><label style="font-size:12px">إلى <input type="date" id="pk-st-to" value="${to}" onchange="pkRenderStatement()"></label>${w?`<button class="btn btn-primary" onclick="pkNewAcct('acc','receipt',${pkJ(c)})">➕ قبض</button> <button class="btn" onclick="pkNewAcct('acc','sale_credit',${pkJ(c)})">➕ مبيعة</button>`:''}<button class="btn" onclick="pkExportStatement()">📥 CSV</button><button class="btn" onclick="window.print()">🖨️ طباعة</button></div>
+  document.getElementById('pk-acc-stm').innerHTML=`<div class="v24-card"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><button class="btn" onclick="pkCloseStatement()">⬅ كل العملاء</button><b style="font-size:15px">كشف حساب: ${v24Esc(c)}</b><span style="flex:1"></span><label style="font-size:12px">من <input type="date" id="pk-st-from" value="${from}" onchange="pkRenderStatement()"></label><label style="font-size:12px">إلى <input type="date" id="pk-st-to" value="${to}" onchange="pkRenderStatement()"></label>${w?`<button class="btn btn-primary" onclick="pkNewAcct('acc','receipt',${pkJ(c)})">➕ قبض</button> <button class="btn" onclick="pkNewAcct('acc','sale_credit',${pkJ(c)})">➕ مبيعة</button>`:''}<button class="btn" onclick="pkExportStatement()">📥 CSV</button><button class="btn" onclick="pkPrintStatement()">🖨️ طباعة / PDF</button></div>
   <table class="v24-table"><thead><tr><th>#</th><th>التاريخ</th><th>الحركة</th><th>رقم</th><th>عليه (مدين)</th><th>له (دائن)</th><th>الرصيد</th><th>ملاحظات</th><th></th></tr></thead><tbody>
   ${from?`<tr style="background:#f5f5f0"><td></td><td>${from}</td><td>رصيد قبل الفترة</td><td></td><td></td><td></td><td>${pkF(before,2)}</td><td></td><td></td></tr>`:''}
   ${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${v24Esc(r.a.date)}</td><td>${PK_KINDS[r.a.kind]}</td><td>${v24Esc(r.a.ref||'')}</td><td>${r.d?pkF(r.d,2):'—'}</td><td>${r.cr?pkF(r.cr,2):'—'}</td><td style="font-weight:600">${pkF(r.bal,2)}</td><td>${v24Esc(r.a.note||'')}</td><td style="white-space:nowrap">${w?`<button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkEditAcct(${r.a.id},'acc')">✏️</button> `:''}<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkDelAcct(${r.a.id},'acc')">🗑</button></td></tr>`).join('')}
@@ -10115,13 +10218,13 @@ function pkRenderPurch(){
   const tot=list.reduce((t,p)=>t+pkN(p.total),0), paid=list.reduce((t,p)=>t+pkN(p.paid),0);
   document.getElementById('pkp-kpis').innerHTML=[['عدد الفواتير',list.length],['إجمالي المشتريات',pkF(tot)],['المدفوع',pkF(paid)],['المتبقي على الكوفير (آجل)',pkF(tot-paid)]].map(x=>`<div class="v24-kpi"><div class="l">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
   const w=v24Can('write');
-  document.getElementById('pkp-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>المورد</th><th>رقم الفاتورة</th><th>الأصناف</th><th>الدفع</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>`<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.supplier)}</td><td>${v24Esc(p.invNo||'')}</td><td>${p.lines.length}</td><td>${pkPayLbl(p)}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${pkN(p.total)-pkN(p.paid)>0.005?`<b style="color:#b26a00">${pkF(pkN(p.total)-pkN(p.paid),2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchView(${p.id})">👁</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkPurchDel(${p.id})">🗑</button></td></tr>`).join('')||'<tr><td colspan="9" style="text-align:center;color:#888;padding:16px">لا توجد فواتير شراء</td></tr>'}</tbody></table>`;
+  document.getElementById('pkp-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>المورد</th><th>رقم الفاتورة</th><th>الأصناف</th><th>الدفع</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>${list.map(p=>`<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.supplier)}</td><td>${v24Esc(p.invNo||'')}</td><td>${p.lines.length}</td><td>${pkPayLbl(p)}</td><td>${pkF(p.total,2)}</td><td>${pkF(p.paid,2)}</td><td>${pkN(p.total)-pkN(p.paid)>0.005?`<b style="color:#b26a00">${pkF(pkN(p.total)-pkN(p.paid),2)}</b>`:'—'}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchView(${p.id})">👁</button> <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchPrint(${p.id})">🖨</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkPurchEdit(${p.id})">✏️</button>`:''} <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkPurchDel(${p.id})">🗑</button></td></tr>`).join('')||'<tr><td colspan="9" style="text-align:center;color:#888;padding:16px">لا توجد فواتير شراء</td></tr>'}</tbody></table>`;
   const b=document.getElementById('pkp-add'); if(b) b.style.display=w?'':'none';
 }
 function pkPayLbl(p){ const t=pkN(p.total), d=pkN(p.paid); const m=d>=t-0.005&&t>0?'cash':(d>0?'partial':'credit'); return ({cash:'<span style="color:#1a7f37">كاش</span>',partial:'<span style="color:#8a6d00">جزئي</span>',credit:'<span style="color:#b26a00">آجل</span>'})[m]; }
 function pkPurchView(id){
   const p=V24D.pkPurch.find(x=>String(x.id)===String(id)); if(!p) return;
-  document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table><div style="margin-top:6px;font-size:12px">طريقة الدفع: <b>${pkPayLbl(p)}</b> — المدفوع ${pkF(p.paid,2)} — المتبقي ${pkF(pkN(p.total)-pkN(p.paid),2)}</div>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
+  document.getElementById('pkp-form').innerHTML=`<div class="v24-card"><b>فاتورة شراء ${v24Esc(p.invNo||'#'+p.id)}</b> — ${v24Esc(p.supplier)} — ${v24Esc(p.date)} <button class="btn" style="float:left" onclick="document.getElementById('pkp-form').innerHTML=''">إغلاق</button><button class="btn" style="float:left;margin-left:6px" onclick="pkPurchPrint(${p.id})">🖨️ طباعة</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${p.lines.map(l=>{ const it=pkItemById(l.itemId); return `<tr><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('')}<tr style="font-weight:700"><td>الإجمالي</td><td></td><td></td><td>${pkF(p.total,2)}</td></tr></tbody></table><div style="margin-top:6px;font-size:12px">طريقة الدفع: <b>${pkPayLbl(p)}</b> — المدفوع ${pkF(p.paid,2)} — المتبقي ${pkF(pkN(p.total)-pkN(p.paid),2)}</div>${p.note?`<div style="margin-top:6px;font-size:12px">${v24Esc(p.note)}</div>`:''}</div>`;
 }
 let pkPurchPaidTouched=false;
 function pkSupplierList(){ return [...new Set([...PK_SUPPLIER_CATS.filter(c=>!/كهرباء|مرتبات|ايجار|صيانة/.test(c)),...(typeof v24PsList==='function'?v24PsList():[]),...V24D.pkPurch.map(p=>p.supplier).filter(Boolean)])]; }
@@ -10251,9 +10354,11 @@ function v24StmtBuild(c){
   // c: {who, all, year, mode, area, title, dLbl, cLbl, posLbl, negLbl, posShort, negShort, kinds}
   const r0=x=>Math.round(x||0);
   const all=c.all;                       // كل الحركات (بدون فلتر سنة) بترتيب زمني ورصيد تراكمي
-  const inYear=e=>!c.year||(e.date||'').startsWith(c.year);
+  const from=c.from||'', to=c.to||'', ranged=!!(from||to), hasOpen=ranged?!!from:!!c.year;
+  const inYear=e=>{ const d=e.date||''; return ranged?((!from||d>=from)&&(!to||d<=to)):(!c.year||d.startsWith(c.year)); };
   const rows=all.filter(inYear);
-  const before=c.year?all.filter(e=>(e.date||'').slice(0,4)<c.year):[];
+  const before=ranged?(from?all.filter(e=>(e.date||'')<from):[]):(c.year?all.filter(e=>(e.date||'').slice(0,4)<c.year):[]);
+  const periodTxt=ranged?('من '+(from||'أول حركة')+' إلى '+(to||'اليوم')):(c.year?'سنة '+c.year:'كل الفترات');
   const opening=before.length?before[before.length-1].running:0;
   const totD=rows.reduce((s,e)=>s+(e.debit||0),0), totC=rows.reduce((s,e)=>s+(e.credit||0),0);
   const closing=opening+totD-totC;
@@ -10266,7 +10371,7 @@ function v24StmtBuild(c){
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:12px;border-bottom:2px solid var(--c-primary)">
         <div>
           <div style="font-size:18px;font-weight:700;color:var(--c-primary)">${c.title} — ${c.who}</div>
-          <div style="font-size:12px;color:var(--c-muted);margin-top:4px">${modeName} | ${c.year?`سنة ${c.year}`:'كل الفترات'} | تاريخ الطباعة: ${today()}</div>
+          <div style="font-size:12px;color:var(--c-muted);margin-top:4px">${modeName} | ${periodTxt} | تاريخ الطباعة: ${today()}</div>
         </div>
         <div style="text-align:left">
           <div style="font-size:11px;color:var(--c-muted)">الرصيد في نهاية الفترة</div>
@@ -10275,7 +10380,7 @@ function v24StmtBuild(c){
         </div>
       </div>
       <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">
-        ${c.year?`<div class="metric" style="flex:1;min-width:130px"><div class="label">رصيد مرحّل أول الفترة</div><div class="value" style="color:${col(opening)}">${fmt(Math.abs(r0(opening)))}</div><div class="sub">ج.م ${sh(opening)==='✅'?'':sh(opening)}</div></div>`:''}
+        ${hasOpen?`<div class="metric" style="flex:1;min-width:130px"><div class="label">رصيد مرحّل أول الفترة</div><div class="value" style="color:${col(opening)}">${fmt(Math.abs(r0(opening)))}</div><div class="sub">ج.م ${sh(opening)==='✅'?'':sh(opening)}</div></div>`:''}
         <div class="metric" style="flex:1;min-width:130px"><div class="label">${c.dLbl}</div><div class="value" style="color:var(--c-danger)">${fmt(r0(totD))}</div><div class="sub">ج.م</div></div>
         <div class="metric" style="flex:1;min-width:130px"><div class="label">${c.cLbl}</div><div class="value" style="color:var(--c-success)">${fmt(r0(totC))}</div><div class="sub">ج.م</div></div>
         <div class="metric" style="flex:1;min-width:130px"><div class="label">الرصيد المستحق</div><div class="value" style="color:${col(closing)}">${fmt(Math.abs(r0(closing)))}</div><div class="sub">ج.م ${lbl(closing)}</div></div>
@@ -10290,7 +10395,7 @@ function v24StmtBuild(c){
     table=`<table>
       <thead><tr><th>الشهر</th><th>عدد الفواتير</th><th>${c.dLbl}</th><th>${c.cLbl}</th><th>صافي الحركة</th><th>الرصيد نهاية الشهر</th></tr></thead>
       <tbody>
-        ${c.year?`<tr style="background:var(--c-bg)"><td colspan="5" style="font-weight:700">رصيد مرحّل أول الفترة</td><td>${balCell(opening)}</td></tr>`:''}
+        ${hasOpen?`<tr style="background:var(--c-bg)"><td colspan="5" style="font-weight:700">رصيد مرحّل أول الفترة</td><td>${balCell(opening)}</td></tr>`:''}
         ${keys.map(k=>{const o=months[k];const net=o.d-o.cc;return `<tr><td>${k}</td><td>${o.n}</td><td style="color:var(--c-danger)">${o.d?fmt(r0(o.d)):'—'}</td><td style="color:var(--c-success)">${o.cc?fmt(r0(o.cc)):'—'}</td><td>${fmt(Math.abs(r0(net)))} ${net>0?c.posShort:net<0?c.negShort:''}</td><td>${balCell(o.last)}</td></tr>`}).join('')}
       </tbody>
       <tfoot><tr style="font-weight:700;background:var(--c-bg)"><td>الإجمالي</td><td>${rows.filter(e=>e.debit).length}</td><td style="color:var(--c-danger)">${fmt(r0(totD))}</td><td style="color:var(--c-success)">${fmt(r0(totC))}</td><td>${fmt(Math.abs(r0(totD-totC)))} ${totD>totC?c.posShort:totD<totC?c.negShort:''}</td><td>${balCell(closing)}</td></tr></tfoot>
@@ -10299,7 +10404,7 @@ function v24StmtBuild(c){
     table=`<table>
       <thead><tr><th>التاريخ</th><th>النوع</th><th>المرجع</th><th>البيان / الصنف</th><th>الكمية</th><th>السعر</th><th>${c.dLbl.split(' ')[0]==='إجمالي'?'مدين':'مدين'}</th><th>دائن</th><th>الرصيد</th><th class="no-print"></th></tr></thead>
       <tbody>
-        ${c.year?`<tr style="background:var(--c-bg)"><td colspan="8" style="font-weight:700">رصيد مرحّل أول الفترة</td><td>${balCell(opening)}</td><td class="no-print"></td></tr>`:''}
+        ${hasOpen?`<tr style="background:var(--c-bg)"><td colspan="8" style="font-weight:700">رصيد مرحّل أول الفترة</td><td>${balCell(opening)}</td><td class="no-print"></td></tr>`:''}
         ${rows.map(e=>{const raw=e.raw||{};const isInv=!!e.debit&&!e.credit;
           const q=isInv&&raw.qty?(fmt(raw.qty)+(raw.unit?' '+raw.unit:'')):'—';
           const p=isInv&&raw.unitPrice?fmt(Math.round(raw.unitPrice*100)/100):'—';
@@ -10319,7 +10424,7 @@ function renderStatement(){
   const year=document.getElementById('acc-stmt-year').value;
   const body=document.getElementById('acc-stmt-body');
   if(!client){body.innerHTML='<p style="color:var(--c-muted);text-align:center;padding:40px">اختر عميل من القائمة</p>';return;}
-  body.innerHTML='<div id="stmt-print-area">'+v24StmtBuild({who:client,all:getClientLedger(client,''),year,mode:v24StmtMode('acc-stmt-mode'),title:'كشف حساب',
+  body.innerHTML='<div id="stmt-print-area">'+v24StmtBuild({who:client,all:getClientLedger(client,''),year,from:v24v('acc-stmt-from'),to:v24v('acc-stmt-to'),mode:v24StmtMode('acc-stmt-mode'),title:'كشف حساب',
     dLbl:'إجمالي الفواتير',cLbl:'إجمالي الدفعات',posLbl:'(مدين — مستحق على العميل)',negLbl:'(دائن — مستحق للعميل)',posShort:'م',negShort:'د',
     delBtn:e=>e.type==='دفعة'?`<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="deletePayment(${e.raw.id})">🗑</button>`:''})+'</div>';
 }
@@ -10328,7 +10433,7 @@ function renderSupplierStatement(){
   const year=document.getElementById('sup-stmt-year').value;
   const body=document.getElementById('sup-stmt-body');
   if(!supplier){body.innerHTML='<p style="color:var(--c-muted);text-align:center;padding:40px">اختر مورد من القائمة</p>';return;}
-  body.innerHTML='<div id="sup-stmt-print-area">'+v24StmtBuild({who:supplier,all:getSupplierLedger(supplier,''),year,mode:v24StmtMode('sup-stmt-mode'),title:'كشف حساب مورد',
+  body.innerHTML='<div id="sup-stmt-print-area">'+v24StmtBuild({who:supplier,all:getSupplierLedger(supplier,''),year,from:v24v('sup-stmt-from'),to:v24v('sup-stmt-to'),mode:v24StmtMode('sup-stmt-mode'),title:'كشف حساب مورد',
     dLbl:'إجمالي المشتريات',cLbl:'المدفوع والمرتجعات',posLbl:'(مستحق للمورد)',negLbl:'(رصيد لنا عنده)',posShort:'م',negShort:'د',
     delBtn:e=>e.type==='سند دفع'?`<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="deleteSupplierPayment(${e.raw.id})">🗑</button>`:e.type==='مرتجع مشتريات'?`<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="deletePurchaseReturn(${e.raw.id})">🗑</button>`:''})+'</div>';
 }
@@ -11879,7 +11984,7 @@ deleteUser=async function(id){
 //  1) حساب العميل (pkAcct): بيع آجل بإجمالي الفاتورة، أو بيع نقدي لو اتدفعت كلها، + قبض لو اتدفع جزء
 //  2) مخزن الكوفير (pkStock): صرف لكل صنف
 // تعديل/حذف الفاتورة بيعدّل الحركتين تلقائيًا. الحركات القديمة (اللي اتسجلت كسطر واحد) متتأثرش.
-const PK_INV_COMPANY='التعبئة والتغليف'; // الاسم اللي بيظهر أعلى الفاتورة المطبوعة — غيّره هنا
+const PK_INV_COMPANY='بريمير باك'; // الاسم اللي بيظهر أعلى الفواتير والكشوف المطبوعة (بيع / شراء / كشف عميل / كشف مورد) — غيّره هنا
 Object.assign(V24_EXTRA_KEYS,{pkSInv:'pkSInv'});
 V24D.pkSInv=DB.load('pkSInv',[]);
 if(!SYNC_KEYS.includes('pkSInv')) SYNC_KEYS.push('pkSInv');
@@ -12035,8 +12140,8 @@ function pkSIPrint(id){
   pw.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>فاتورة بيع — ${esc(p.no)}</title><style>
   @page{size:A4;margin:12mm}*{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#fff;color:#2c2c2a;direction:rtl;font-size:14px;padding:8px}
-  .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #0f7b6c;padding-bottom:12px;margin-bottom:18px}
-  .co{font-size:24px;font-weight:700;color:#0f7b6c}.ttl{font-size:20px;font-weight:700;text-align:left}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #b8892d;padding-bottom:12px;margin-bottom:18px}
+  .co{font-size:26px;font-weight:700;color:#14284b}.ttl{font-size:20px;font-weight:700;text-align:left}
   .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;margin-bottom:18px}.meta div{padding:8px 10px;background:#f5f5f0;border-radius:4px}.meta b{color:#666;font-weight:600;margin-left:6px}
   table{width:100%;border-collapse:collapse;margin-top:6px}th,td{padding:9px;border:1px solid #d3d1c7;text-align:right}th{background:#f5f5f0;font-weight:700}
   .tot{margin-top:14px;display:flex;justify-content:flex-start}.tot table{width:300px}.tot td{font-weight:700}
