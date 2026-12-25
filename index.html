@@ -10001,22 +10001,22 @@ function pkRenderProd(){
   const k=pkMetrics(list,[]);
   document.getElementById('pk-prod-kpis').innerHTML=[['عبوات سليمة',pkF(k.good)],['مرفوض',pkF(k.rej)+' ('+pkPct(k.rejPct)+')'],['ساعات تشغيل',pkF(k.runH,1)],['ساعات توقف',pkF(k.downH,1)],['إنتاجية/ساعة',pkF(k.perHour)],['OEE',pkPct(k.oee)]].map(x=>`<div class="v24-kpi"><div class="l">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
   const w=v24Can('write');
-  document.getElementById('pk-prod-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>الوردية</th><th>المنتج</th><th>سليم</th><th>مرفوض</th><th>تشغيل س</th><th>توقف س</th><th>سبب التوقف</th><th>فيلم كجم</th><th>هالك كجم</th><th>المشغّل</th><th></th></tr></thead><tbody>${list.map(r=>`<tr><td>${v24Esc(r.date)}</td><td>${v24Esc(r.shift||'')}</td><td>${v24Esc(r.product||'')}</td><td>${pkF(r.good)}</td><td>${pkF(r.rejects)}</td><td>${pkF(r.runH,1)}</td><td>${pkF(r.downH,1)}</td><td>${v24Esc(r.downReason||'')}</td><td>${pkF(r.filmKg,1)}</td><td>${pkF(r.filmWasteKg,1)}</td><td>${v24Esc(r.operator||'')}</td><td style="white-space:nowrap">${w?`<button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkEditRun(${r.id})">✏️</button> `:''}<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkDelRun(${r.id})">🗑</button></td></tr>`).join('')||'<tr><td colspan="12" style="text-align:center;color:#888;padding:16px">لا توجد تشغيلات</td></tr>'}</tbody></table>`;
+  document.getElementById('pk-prod-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>الوردية</th><th>المنتج</th><th>سليم</th><th>مرفوض</th><th>تشغيل س</th><th>توقف س</th><th>سبب التوقف</th><th>فيلم كجم</th><th>هالك كجم</th><th>المشغّل</th><th></th></tr></thead><tbody>${list.map((r,i)=>{ const sameDay=list.filter(x=>x.date===r.date), last=(i===list.length-1)||list[i+1].date!==r.date; const tot=sameDay.length>1&&last?`<tr style="background:#f1efe6;font-weight:700"><td colspan="3">إجمالي ${v24Esc(r.date)} (${sameDay.length} منتجات)</td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.good),0))}</td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.rejects),0))}</td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.runH),0),1)}</td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.downH),0),1)}</td><td></td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.filmKg),0),1)}</td><td>${pkF(sameDay.reduce((t,x)=>t+pkN(x.filmWasteKg),0),1)}</td><td></td><td></td></tr>`:''; return `<tr><td>${v24Esc(r.date)}</td><td>${v24Esc(r.shift||'')}</td><td>${v24Esc(r.product||'')}</td><td>${pkF(r.good)}</td><td>${pkF(r.rejects)}</td><td>${pkF(r.runH,1)}</td><td>${pkF(r.downH,1)}</td><td>${v24Esc(r.downReason||'')}</td><td>${pkF(r.filmKg,1)}</td><td>${pkF(r.filmWasteKg,1)}</td><td>${v24Esc(r.operator||'')}</td><td style="white-space:nowrap">${w?`<button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkEditRun(${r.id})">✏️</button> `:''}<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkDelRun(${r.id})">🗑</button></td></tr>${tot}`; }).join('')||'<tr><td colspan="12" style="text-align:center;color:#888;padding:16px">لا توجد تشغيلات</td></tr>'}</tbody></table>`;
   document.getElementById('pk-prod-add').style.display=w?'':'none';
 }
 function pkRunForm(r){
-  r=r||{date:today(),shift:'صباحي',product:'',good:'',rejects:'',runH:'',downH:'',downReason:'',filmKg:'',filmWasteKg:'',operator:'',note:''};
+  r=Object.assign({date:today(),shift:'صباحي',product:'',good:'',rejects:'',runH:'',downH:'',downReason:'',filmKg:'',filmWasteKg:'',operator:'',note:''},r||{});
   const inp=(id,l,t,v,ex='')=>`<div class="form-group"><label>${l}</label><input id="${id}" type="${t}" value="${v24Esc(v)}" ${ex}></div>`;
   return `<div class="v24-card"><b>${r.id?'تعديل تشغيلة':'تشغيلة جديدة'}</b><input type="hidden" id="pkr-id" value="${r.id||''}">
   <div class="form-row">${inp('pkr-date','التاريخ','date',r.date)}<div class="form-group"><label>الوردية</label><select id="pkr-shift">${['صباحي','مسائي','ليلي'].map(s=>`<option ${s===r.shift?'selected':''}>${s}</option>`).join('')}</select></div>${inp('pkr-prod','المنتج / المقاس','text',r.product)}${inp('pkr-op','المشغّل','text',r.operator)}</div>
   <div class="form-row">${inp('pkr-good','عبوات سليمة','number',r.good,'min="0"')}${inp('pkr-rej','مرفوض','number',r.rejects,'min="0"')}${inp('pkr-runh','ساعات التشغيل','number',r.runH,'min="0" step="0.1"')}${inp('pkr-downh','ساعات التوقف','number',r.downH,'min="0" step="0.1"')}</div>
   <div class="form-row"><div class="form-group"><label>سبب التوقف</label><select id="pkr-reason"><option value="">—</option>${PK_STOP.map(s=>`<option ${s===r.downReason?'selected':''}>${s}</option>`).join('')}</select></div>${inp('pkr-film','فيلم مستخدم (كجم)','number',r.filmKg,'min="0" step="0.1"')}${inp('pkr-waste','هالك فيلم (كجم)','number',r.filmWasteKg,'min="0" step="0.1"')}${inp('pkr-note','ملاحظات','text',r.note)}</div>
   ${pkRunStockBlock(r)}
-  <button class="btn btn-primary" onclick="pkSaveRun()">💾 حفظ</button> <button class="btn" onclick="pkRenderProd();document.getElementById('pk-form').innerHTML=''">إلغاء</button></div>`;
+  <button class="btn btn-primary" onclick="pkSaveRun()">💾 حفظ</button> ${r.id?'':'<button class="btn" style="border-color:#0f7b6c;color:#0f7b6c" onclick="pkSaveRun(true)">💾➕ حفظ وإضافة منتج تاني في نفس اليوم</button> '}<button class="btn" onclick="pkRenderProd();document.getElementById('pk-form').innerHTML=''">إلغاء</button></div>`;
 }
-function pkNewRun(){ document.getElementById('pk-form').innerHTML=pkRunForm(); }
+function pkNewRun(pre){ document.getElementById('pk-form').innerHTML=pkRunForm(pre); }
 function pkEditRun(id){ const r=V24D.pkRuns.find(x=>x.id===id); if(r&&v24Can('write')) document.getElementById('pk-form').innerHTML=pkRunForm(r); }
-function pkSaveRun(){
+function pkSaveRun(next){
   if(!v24Can('write')){alert('مفيش صلاحية تعديل');return;}
   const g=v24v, o={date:g('pkr-date'),shift:g('pkr-shift'),product:g('pkr-prod').trim(),operator:g('pkr-op').trim(),good:pkN(g('pkr-good')),rejects:pkN(g('pkr-rej')),runH:pkN(g('pkr-runh')),downH:pkN(g('pkr-downh')),downReason:g('pkr-reason'),filmKg:pkN(g('pkr-film')),filmWasteKg:pkN(g('pkr-waste')),note:g('pkr-note').trim()};
   if(!o.date){alert('التاريخ مطلوب');return;}
@@ -10027,11 +10027,15 @@ function pkSaveRun(){
   if(!(o.good>0||o.runH>0)){alert('أدخل الإنتاج أو ساعات التشغيل');return;}
   const sd=pkRunStockRead(); if(sd.err){alert(sd.err);return;}
   if(sd.fname&&!o.product) o.product=sd.fname;
-  let id=parseInt(g('pkr-id'));
+  let id=parseInt(g('pkr-id')); const wasEdit=!!id;
+  // أكتر من منتج في نفس اليوم: مجموع ساعات (تشغيل + توقف) اليوم كله ما يزيدش عن 24 ساعة
+  const dayH=V24D.pkRuns.filter(x=>x.date===o.date&&x.id!==id).reduce((t,x)=>t+pkN(x.runH)+pkN(x.downH),0)+o.runH+o.downH;
+  if(dayH>24&&!confirm('مجموع ساعات التشغيل والتوقف لكل منتجات يوم '+o.date+' = '+(Math.round(dayH*10)/10)+' ساعة (أكتر من 24). تحفظ برضه؟')) return;
   if(id){ const r=V24D.pkRuns.find(x=>x.id===id); if(r) Object.assign(r,o); }
   else { id=V24D.pkRuns.reduce((m,x)=>Math.max(m,x.id),0)+1; V24D.pkRuns.push(Object.assign({id},o)); }
   DB.save('pkRuns',V24D.pkRuns); pkRunApplyStock(id,o.date,sd);
   document.getElementById('pk-form').innerHTML=''; pkRenderProd();
+  if(next&&!wasEdit){ pkNewRun({date:o.date,shift:o.shift,operator:o.operator}); if(typeof v24Toast==='function') v24Toast('✔ اتحفظ «'+(o.product||'المنتج')+'» — كمّل المنتج التالي ليوم '+o.date); }
 }
 function pkDelRun(id){ if(!v24Can('delete')){alert('الحذف للمدير أو بصلاحية حذف');return;} const why=prompt('سبب الحذف:'); if(!why) return; V24.reason=why; V24D.pkRuns=V24D.pkRuns.filter(x=>x.id!==id); if(V24D.pkStock.some(m=>m.runId===id)){ V24D.pkStock=V24D.pkStock.filter(m=>m.runId!==id); DB.save('pkStock',V24D.pkStock); } DB.save('pkRuns',V24D.pkRuns); V24.reason=''; pkRenderProd(); }
 
