@@ -961,6 +961,7 @@ tr:hover td{background:#fafaf8}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn" onclick="openTreasurySettingsModal()" style="height:38px">⚙️ الرصيد الافتتاحي</button>
       <button class="btn btn-primary" onclick="openTreasuryModal()" style="height:38px">➕ حركة خزينة جديدة</button>
+      <button class="btn" onclick="treasuryTagPrior()" style="height:38px" title="الزكاة والمرتبات اللي اتدفعت في 2026 وهي مستحقة عن 2025">🧾 ترحيل مستحقات 2025</button>
     </div>
   </div>
 
@@ -1245,6 +1246,14 @@ tr:hover td{background:#fafaf8}
   <div class="form-row">
     <div class="form-group"><label>وزن الخامة المسحوبة (كجم) <span style="font-size:11px;color:var(--c-muted)">من المخزن للشيفت</span></label><input type="number" id="prod-mat-drawn" placeholder="0" min="0" step="0.1"></div>
     <div class="form-group"><label>وزن الهالك (كجم) <span style="font-size:11px;color:var(--c-muted)">وزن فعلي، مش عدد قطع</span></label><input type="number" id="prod-waste-kg" placeholder="0" min="0" step="0.1"></div>
+  </div>
+  <div class="form-group" style="background:#f8f7f2;border-radius:8px;padding:8px 10px;margin-bottom:8px">
+    <label>خامات إضافية في نفس الإنتاج <span style="font-size:11px;color:var(--c-muted)">لو الخلطة فيها أكتر من خامة (الأولى فوق + اللي تضيفها هنا)</span></label>
+    <div id="prod-mix-rows"></div>
+    <button type="button" class="btn" style="font-size:11px;padding:3px 10px;margin-top:6px" onclick="prodMixAddRow()">➕ خامة تانية</button>
+    <div style="display:flex;gap:6px;margin-top:10px;align-items:center;flex-wrap:wrap"><b style="font-size:12px">🎨 صبغة</b>
+      <select id="prod-pig-name" style="min-width:150px"></select><input type="number" id="prod-pig-kg" placeholder="كجم" min="0" step="0.01" style="width:90px">
+      <span style="font-size:11px;color:var(--c-muted)">سعرها بيتحسب من «أسعار الخامات» باسمها</span></div>
   </div>
   <div class="form-row">
     <div class="form-group"><label>سبب التوقف</label>
@@ -1664,6 +1673,8 @@ tr:hover td{background:#fafaf8}
   </div>
   <div class="form-group"><label>رقم الشيك / مرجع</label><input id="tre-ref" placeholder="اختياري"></div>
   <div class="form-group"><label>ملاحظات</label><input id="tre-notes" placeholder="أي ملاحظات"></div>
+  <div class="form-group" id="tre-prior-wrap"><label>سداد مستحق من سنة سابقة؟ <span style="color:var(--c-muted);font-weight:400">(زكاة السنة اللي فاتت، مرتبات آخر الشهر...)</span></label>
+    <select id="tre-prior"><option value="">لا — مصروف عادي</option><option value="2025">نعم — مستحق سنة 2025 (مش مصروف 2026)</option></select></div>
   <div class="modal-footer">
     <button class="btn" onclick="closeModal('modal-treasury')">إلغاء</button>
     <button class="btn btn-primary" onclick="saveTreasuryEntry()">💾 حفظ الحركة</button>
@@ -3653,6 +3664,7 @@ function openNewProd(){
   document.getElementById('prod-downtime').value='';
   document.getElementById('prod-mat-drawn').value='';
   document.getElementById('prod-waste-kg').value='';
+  prodMixReset(null);
   document.getElementById('prod-stop-reason-select').value='';
   document.getElementById('prod-stop-reason-other').value='';
   document.getElementById('prod-stop-reason-other').style.display='none';
@@ -3737,7 +3749,7 @@ function renderProduction(){
   `;
   document.getElementById('prod-tbody').innerHTML=filtered.map(p=>{
     const pct=p.target>0?p.actual/p.target:null;
-    return`<tr><td>${p.date}</td><td><span class="badge badge-blue">${p.shift}</span></td><td>${p.machine}</td><td style="font-size:12px">${p.product}</td><td><strong>${fmt(p.actual)}</strong></td><td>${fmt(p.target)}</td><td>${prodStatusBadge(pct)}</td><td>${p.waste||0}</td><td>${p.matDrawnKg?fmt(p.matDrawnKg):'—'}</td><td>${p.wasteKg?fmt(p.wasteKg):'—'}</td><td>${p.downtime||0}</td><td>${prodStatusBadge(pct)}</td><td style="display:flex;gap:4px"><button class="btn" style="font-size:11px;padding:4px 8px" onclick="editProd(${p.id})">تعديل</button><button class="btn btn-danger" style="font-size:11px;padding:4px 8px" onclick="deleteProd(${p.id})">🗑️ مسح</button></td></tr>`;
+    return`<tr><td>${p.date}</td><td><span class="badge badge-blue">${p.shift}</span></td><td>${p.machine}</td><td style="font-size:12px">${p.product}</td><td><strong>${fmt(p.actual)}</strong></td><td>${fmt(p.target)}</td><td>${prodStatusBadge(pct)}</td><td>${p.waste||0}</td><td>${p.matDrawnKg?fmt(p.matDrawnKg):'—'}${Array.isArray(p.mix)&&p.mix.length>1?` <small style="color:#2c6e9b" title="${v24Esc(p.mix.map(x=>x.m+': '+x.kg).join(' | '))}">(${p.mix.length} خامات)</small>`:''}${p.pigment&&p.pigment.name?` <small style="color:#8a6d00" title="${v24Esc(p.pigment.name)}">+صبغة ${p.pigment.kg}</small>`:''}</td><td>${p.wasteKg?fmt(p.wasteKg):'—'}</td><td>${p.downtime||0}</td><td>${prodStatusBadge(pct)}</td><td style="display:flex;gap:4px"><button class="btn" style="font-size:11px;padding:4px 8px" onclick="editProd(${p.id})">تعديل</button><button class="btn btn-danger" style="font-size:11px;padding:4px 8px" onclick="deleteProd(${p.id})">🗑️ مسح</button></td></tr>`;
   }).join('');
 }
 function editProd(id){
@@ -3759,8 +3771,9 @@ function editProd(id){
   // recalc waste when editing if injections exist, else keep stored
   if(p.injections) calcWaste();
   document.getElementById('prod-downtime').value=p.downtime||'';
-  document.getElementById('prod-mat-drawn').value=p.matDrawnKg||'';
+  document.getElementById('prod-mat-drawn').value=(Array.isArray(p.mix)&&p.mix.length)?(p.mix[0].kg||''):(p.matDrawnKg||'');
   document.getElementById('prod-waste-kg').value=p.wasteKg||'';
+  prodMixReset(p);
   const stopSel=document.getElementById('prod-stop-reason-select');
   const stopOther=document.getElementById('prod-stop-reason-other');
   const standardOptions=Array.from(stopSel.options).map(o=>o.value);
@@ -3811,6 +3824,8 @@ function saveProd(){
   const target=Number(document.getElementById('prod-target-input').value)||(TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0;
   const techId=Number(document.getElementById('prod-tech').value)||null;
   const obj={date:dateVal,shift:sh,machine:m,product:pr,material:document.getElementById('prod-material').value,injections:Number(document.getElementById('prod-injections').value)||0,actual:Number(document.getElementById('prod-actual').value)||0,target,waste:Number(document.getElementById('prod-waste').value)||0,downtime:Number(document.getElementById('prod-downtime').value)||0,matDrawnKg:Number(document.getElementById('prod-mat-drawn').value)||0,wasteKg:Number(document.getElementById('prod-waste-kg').value)||0,stopReason,techId,tech:getTechName({techId}),notes:document.getElementById('prod-notes').value};
+  const mxr=prodMixCollect(obj.material,obj.matDrawnKg); if(mxr.err){ alert('⚠️ '+mxr.err); return; }
+  obj.mix=mxr.mix; obj.pigment=mxr.pigment; if(mxr.mix) obj.matDrawnKg=mxr.drawn;
   if(id){const i=production.findIndex(p=>p.id==id);production[i]={...production[i],...obj}}else{obj.id=nextId.prod++;production.push(obj)}
   saveAll();closeModal('modal-prod');renderProduction();
   document.getElementById('prod-edit-id').value='';
@@ -3828,6 +3843,8 @@ function buildProdEntryHtml(p){
     ${row('الهدف',p.target||0)}
     ${row('الهالك (وحدات)',p.waste||0)}
     ${row('خامة مسحوبة (كجم)',p.matDrawnKg||0)}
+    ${Array.isArray(p.mix)&&p.mix.length>1?row('تفصيل الخلطة',p.mix.map(x=>x.m+': '+x.kg+' كجم').join(' — ')):''}
+    ${p.pigment&&p.pigment.name?row('الصبغة',p.pigment.name+': '+p.pigment.kg+' كجم'):''}
     ${row('هالك (كجم)',p.wasteKg||0)}
     ${row('توقف (ساعات)',p.downtime||0)}
     ${row('سبب التوقف',p.stopReason||'—')}
@@ -4372,7 +4389,7 @@ function addMaterial(){
   alert(`✅ تمت إضافة خامة "${name}" — دلوقتي هتلاقيها في قايمة الخامة بصفحة «الإنتاج اليومي»، وفي تقارير الخامة والتكاليف بمجرد ما تستخدمها في سجل إنتاج وتدخل سعرها.`);
 }
 function deleteMaterial(name){
-  const usedCount=production.filter(p=>p.material===name).length;
+  const usedCount=production.filter(p=>p.material===name||prodMatLines(p).some(l=>l.material===name)).length;
   if(usedCount>0){
     alert(`مش ممكن تحذف خامة "${name}" لأنها مستخدمة في ${usedCount} سجل إنتاج فعلي. لازم تغيّر خامة هذه السجلات أو تحذفها الأول من «الإنتاج اليومي».`);
     return;
@@ -4488,14 +4505,14 @@ function runDayDiagnostic(){
       totalActual+=p.actual||0;
       const wG=Number(productWeights[p.product])||0;
       const wKg=wG/1000;
-      const matPrice=p.material?getMaterialPriceValue(p.material,year,monthName):0;
-      const matCost=wKg*matPrice*(p.actual||0);
+      const mi=prodMixInfo(p,year,monthName), matPrice=mi.price;
+      const matCost=wKg*matPrice*(p.actual||0)+mi.pigCost;
       totalMatCost+=matCost;
       html+=`<tr>
         <td>${p.machine||'<span style="color:var(--c-danger)">⚠️ غير محدد</span>'}</td>
         <td>${p.shift||'—'}</td>
         <td>${p.product||'<span style="color:var(--c-danger)">⚠️ غير محدد</span>'}</td>
-        <td>${p.material?p.material:'<span style="color:var(--c-danger)">⚠️ غير محدد</span>'}</td>
+        <td>${p.material?mi.names.join(' + ')+(p.pigment&&p.pigment.name?' <small style="color:#8a6d00">+ صبغة '+p.pigment.name+'</small>':''):'<span style="color:var(--c-danger)">⚠️ غير محدد</span>'}</td>
         <td><strong>${fmt(p.actual)}</strong></td>
         <td>${wG?wG+' جم':'<span style="color:var(--c-danger)">⚠️ غير محدد بتاب «وزن المنتجات»</span>'}</td>
         <td>${matPrice>0?fmt(matPrice)+' ج.م/كجم':'<span style="color:#854F0B">⚠️ صفر / غير مُدخل بتاب «أسعار الخامات»</span>'}</td>
@@ -4548,8 +4565,8 @@ function renderMonthlyCostReport(){
     prodThisMonth.forEach(p=>{
       if(!p.product||!p.material) return;
       const wKg=(Number(productWeights[p.product])||0)/1000;
-      const matPrice=getMaterialPriceValue(p.material,selYear,m);
-      matCostMonth+=wKg*matPrice*(p.actual||0);
+      const mi=prodMixInfo(p,selYear,m);
+      matCostMonth+=wKg*mi.price*(p.actual||0)+mi.pigCost;
     });
 
     const totalCost=fixedTotal+elec+maintActual+matCostMonth;
@@ -4595,11 +4612,12 @@ function renderMonthlyCostReport(){
     const mn=p.date?.split('-')[1];
     const monthName=MONTHS[parseInt(mn)-1];
     if(p.material){
-      unitsByProduct[k].materials[p.material]=(unitsByProduct[k].materials[p.material]||0)+units;
+      const mi=prodMixInfo(p,selYear,monthName||'');
+      mi.names.forEach(n=>{ unitsByProduct[k].materials[n]=(unitsByProduct[k].materials[n]||0)+units; });
       const wKg=(Number(productWeights[k])||0)/1000;
-      const price=monthName?getMaterialPriceValue(p.material,selYear,monthName):0;
+      const price=monthName?mi.price:0;
       if(price>0){
-        unitsByProduct[k].matCostTotal+=wKg*price*units;
+        unitsByProduct[k].matCostTotal+=wKg*price*units+mi.pigCost;
         unitsByProduct[k].matUnits+=units;
       }
     }
@@ -5890,6 +5908,7 @@ function openTreasuryModal(prefType){
   document.getElementById('tre-notes').value='';
   document.getElementById('tre-desc').value='';
   document.getElementById('tre-handling-contractor').value='';
+  if(document.getElementById('tre-prior')) document.getElementById('tre-prior').value='';
   openModal('modal-treasury');
 }
 function buildTreasuryEntryHtml(t){
@@ -5952,6 +5971,7 @@ function saveTreasuryEntry(){
   } else {
     const subcategory = category.startsWith('مصاريف تشغيلية') ? (document.getElementById('tre-subcat').value||'') : '';
     const obj={date,type,category,subcategory,desc,amount,method,ref,notes};
+    const pyr=(document.getElementById('tre-prior')||{}).value||''; if(pyr&&type==='out') obj.priorYear=pyr;
     obj.id=nextId.tre++; treasury.push(obj);
     saveAll();
     archiveReportPDF('treasury_entry','🏦 حركة خزينة — '+(obj.category||obj.id),buildTreasuryEntryHtml(obj),{category:obj.category,id:obj.id});
@@ -6364,16 +6384,7 @@ function calcFinancials(){
   production.filter(p=>finDateInPeriod(p.date,year,months)).forEach(prod=>{
     const mIdx = Number((prod.date||'').slice(5,7))-1;
     const monthName = MONTHS_AR[mIdx];
-    const price = getMaterialPriceValue(prod.material, year, monthName);
-    if(price<=0) return;
-    if(prod.matDrawnKg>0){
-      // الطريقة الأدق: الوزن الفعلي المسحوب من المخزن للشيفت (بيشمل الهالك تلقائياً)
-      matCostFromPrices += prod.matDrawnKg*price;
-    } else {
-      // fallback: حساب نظري من وزن وحدة المنتج (الاسطمبة) × الإنتاج السليم (مبيحسبش خامة الهالك)
-      const wt = getProductUnitWeight(prod.product);
-      if(wt>0) matCostFromPrices += (prod.actual||0)*wt*price;
-    }
+    matCostFromPrices += prodMatCost(prod, year, monthName);   // خامة أو أكتر + صبغة، كل واحدة بسعرها
   });
   // نأخذ الأعلى: إما من الفواتير المرتبطة أو من الأسعار
   const materialCost = rawMatCost > 0 ? rawMatCost : matCostFromPrices;
@@ -6775,6 +6786,7 @@ function renderCF(f, label){
         ${Object.entries(f.finOutRows||{}).map(([k,v])=>row(k,v,true,false,'var(--c-danger)','out')).join('')}
         ${row('صافي التمويل وأخرى',(f.finIn||0)-(f.finOut||0),false,true,((f.finIn||0)-(f.finOut||0))>=0?'var(--c-success)':'var(--c-danger)')}
         ${row('تسوية: الإيجار والرواتب والكهرباء (المقدّر في قائمة التكاليف ناقص الفعلي المدفوع من الخزينة)',f.estAdj||0,true,false,'inherit')}
+        ${(f.priorOut||0)>0?Object.entries(f.priorRows||{}).map(([k,v])=>row('سداد: '+k+' (التزام من سنة سابقة — مش مصروف الفترة)',v,true,false,'var(--c-danger)','out')).join('')+row('إجمالي سداد مستحقات سنوات سابقة',-(f.priorOut||0),false,true,'var(--c-danger)'):''}
         ${row('صافي حركة الخزينة في الفترة (يطابق صفحة الخزينة)',f.totalCashMove,false,true,f.totalCashMove>=0?'var(--c-success)':'var(--c-danger)',true)}
       </tbody></table></div>
     </div>
@@ -6816,7 +6828,7 @@ let invCurrentTab = 'raw';
 function invGetAllMaterials(){
   // من materialPrices + من الإنتاج الفعلي
   const fromPrices = Object.keys(materialPrices||{});
-  const fromProd   = [...new Set(production.map(p=>p.material).filter(Boolean))];
+  const fromProd   = [...new Set(production.flatMap(p=>prodMatLines(p).map(l=>l.material)).concat(production.map(p=>p.material)).filter(Boolean))];
   return [...new Set([...fromPrices,...fromProd])].sort();
 }
 function invGetAllProducts(){
@@ -6836,12 +6848,8 @@ function calcRawBalance(matName){
   const purQty2 = purchases.filter(p=>(p.matLink||'')===matName).reduce((t,p)=>t+(p.qty||0),0);
   // صادر: استهلاك الإنتاج — لو متسجل وزن الخامة المسحوبة فعلياً بنستخدمه لكل سجل (الأدق، بياخد الهالك في الاعتبار)
   // وإلا نرجع للحساب النظري لهذا السجل تحديداً: وحدات هذا المنتج × وزن وحدة هذا المنتج بالذات (مش وزن الخامة)
-  const matProdRows = production.filter(p=>p.material===matName);
-  const prodUnits = matProdRows.reduce((t,p)=>t+(p.actual||0),0);
-  const drawnKgTotal = matProdRows.reduce((t,p)=>t+(p.matDrawnKg||0),0);
-  const theoreticalForUnrecorded = matProdRows
-    .filter(p=>!(p.matDrawnKg>0))
-    .reduce((t,p)=>t+(p.actual||0)*getProductUnitWeight(p.product),0);
+  let drawnKgTotal=0, theoreticalForUnrecorded=0;
+  production.forEach(p=>{ prodMatLines(p).forEach(l=>{ if(l.material!==matName) return; if(l.kg>0) drawnKgTotal+=l.kg; else if(l.legacy) theoreticalForUnrecorded+=(p.actual||0)*getProductUnitWeight(p.product); }); });
   const consumedKg = drawnKgTotal + theoreticalForUnrecorded;
 
   return {
@@ -6895,18 +6903,15 @@ function buildMovements(filterType, filterName, year, month){
     // نجمّع الإنتاج اليومي لكل خامة — كل سجل عنده وزن مسحوب فعلي بنستخدمه، وإلا بنحسبه نظرياً
     // بوزن وحدة المنتج بالذات (مش وزن الخامة) لأن نفس الخامة ممكن تتصنع بيها منتجات مقاسات مختلفة
     const byDateMat={};
-    production.filter(p=>p.material&&p.actual>0&&(!prefix||p.date.startsWith(prefix))&&(!filterName||p.material===filterName))
-      .forEach(p=>{
-        const k=`${p.date}||${p.material}`;
-        if(!byDateMat[k])byDateMat[k]={date:p.date,mat:p.material,units:0,drawnKg:0,theoKg:0,hasTheo:false};
-        byDateMat[k].units+=p.actual;
-        if(p.matDrawnKg>0){
-          byDateMat[k].drawnKg+=p.matDrawnKg;
-        }else{
-          byDateMat[k].theoKg+=(p.actual||0)*getProductUnitWeight(p.product);
-          byDateMat[k].hasTheo=true;
-        }
-      });
+    production.filter(p=>p.actual>0&&(!prefix||p.date.startsWith(prefix)))
+      .forEach(p=>{ prodMatLines(p).forEach(l=>{
+        if(filterName&&l.material!==filterName) return;
+        const k=`${p.date}||${l.material}`;
+        if(!byDateMat[k])byDateMat[k]={date:p.date,mat:l.material,units:0,drawnKg:0,theoKg:0,hasTheo:false};
+        if(!l.pigment) byDateMat[k].units+=p.actual;
+        if(l.kg>0){ byDateMat[k].drawnKg+=l.kg; }
+        else if(l.legacy){ byDateMat[k].theoKg+=(p.actual||0)*getProductUnitWeight(p.product); byDateMat[k].hasTheo=true; }
+      }); });
     Object.values(byDateMat).forEach(r=>{
       const s=invSetting(r.mat);
       const qty=r.drawnKg+r.theoKg;
@@ -9096,11 +9101,11 @@ function moldCompute(o){
     const mc=M[p.machine]||(M[p.machine]={name:p.machine,shifts:0,sched:0,run:0,pieces:0,target:0,contrib:0});
     const u=Number(p.actual)||0, w=Number(p.waste)||0, h=hrs.get(p)||{sched:0,run:0,down:0};
     const wk=(Number(productWeights[p.product])||0)/1000, pr=(price[String(p.product||'').trim()]||{}).price||0;
-    const mn=MONTHS[Number(p.date.slice(5,7))-1], mp=p.material?getMaterialPriceValue(p.material,Y,mn):0, ek=elecKg[p.date.slice(5,7)]||0;
+    const mn=MONTHS[Number(p.date.slice(5,7))-1], mi=prodMixInfo(p,Y,mn), mp=mi.price, ek=elecKg[p.date.slice(5,7)]||0;
     r.shifts++; r.pieces+=u; r.target+=Number(p.target)||0; r.shots+=Number(p.injections)||0; r.sched+=h.sched; r.run+=h.run; r.down+=h.down; r.machines.add(p.machine); r.products.add(p.product);
     mc.shifts++; mc.sched+=h.sched; mc.run+=h.run; mc.pieces+=u; mc.target+=Number(p.target)||0;
     if(pr>0&&wk>0&&(!p.material||mp>0)){
-      const rev=u*pr, mat=(u+w)*wk*mp, el=u*wk*ek, dep=calcShotDepRecord(p);
+      const rev=u*pr, mat=(u+w)*wk*mp+mi.pigCost, el=u*wk*ek, dep=calcShotDepRecord(p);
       r.rev+=rev; r.mat+=mat; r.elec+=el; r.dep+=dep; r.pc+=u; r.schedC+=h.sched; r.runC+=h.run;
       mc.contrib+=rev-mat-el-(o.withDep?dep:0);
     } else { r.missPieces+=u; r.miss.add(!(pr>0)?'سعر بيع':!(wk>0)?'وزن القطعة':'سعر الخامة'); }
@@ -9282,7 +9287,7 @@ pkRenderSInv=function(){ _pkRenderSInv0.apply(this,arguments); const b=document.
   const _rb=calcRawBalance;
   calcRawBalance=function(n){
     const r=_rb(n), mode=v24Cfg('rawConsMode','auto'), net=!!v24Cfg('rawNetReturns',false);
-    const rows=production.filter(p=>p.material===n), drawn=rows.reduce((t,p)=>t+(Number(p.matDrawnKg)||0),0), withDrawn=rows.filter(p=>Number(p.matDrawnKg)>0).length;
+    const rows=production.filter(p=>prodMatLines(p).some(l=>l.material===n)), drawn=rows.reduce((t,p)=>t+prodMatLines(p).filter(l=>l.material===n).reduce((a,l)=>a+(l.kg>0?l.kg:0),0),0), withDrawn=rows.filter(p=>prodMatLines(p).some(l=>l.material===n&&l.kg>0)).length;
     r.drawnKg=drawn; r.cover=rows.length?withDrawn/rows.length:1; r.rowsN=rows.length;
     let cons=r.consumed, pur=r.purQty;
     if(mode==='actual') cons=drawn;
@@ -9296,7 +9301,7 @@ pkRenderSInv=function(){ _pkRenderSInv0.apply(this,arguments); const b=document.
 function invConsInit(){
   const m=document.getElementById('inv-cons-mode'); if(!m) return;
   m.value=v24Cfg('rawConsMode','auto'); document.getElementById('inv-net-ret').checked=!!v24Cfg('rawNetReturns',false);
-  const rows=production.filter(p=>p.material), w=rows.filter(p=>Number(p.matDrawnKg)>0).length, pct=rows.length?Math.round(w/rows.length*100):0;
+  const rows=production.filter(p=>p.material), w=rows.filter(p=>Number(p.matDrawnKg)>0||(Array.isArray(p.mix)&&p.mix.length)).length, pct=rows.length?Math.round(w/rows.length*100):0;
   const low=invGetAllMaterials().filter(x=>{ const b=calcRawBalance(x); return b.rowsN>0&&b.cover<0.8; });
   document.getElementById('inv-cons-hint').innerHTML='تغطية «الخامة المسحوبة» في سجلات الإنتاج: <b style="color:'+(pct>=90?'#0f7b3a':'#b42318')+'">'+pct+'%</b>'+(low.length?' — ناقصة في: '+low.slice(0,4).map(v24Esc).join('، '):'')+(m.value==='actual'&&pct<90?' ⚠️ الرصيد هيطلع أعلى من الحقيقي لحد ما تسجل المسحوب في كل سجل':'');
 }
@@ -9367,6 +9372,134 @@ function pkPrintPsStatement(){
    </tbody><tfoot><tr><td colspan="2">الإجمالي</td><td>${f(D.plus)}</td><td>${f(D.minus)}</td><td>${f(D.last)}</td></tr></tfoot></table>
    <div class="tot"><table><tr><td>${D.last>0?'مستحق للمورد':D.last<0?'رصيد لنا عند المورد':'الحساب متسوّي'}</td><td>${f(Math.abs(D.last))}</td></tr></table></div>`;
   pkPrintDoc('كشف حساب مورد',meta,body);
+}
+// ===== مطابقة الخزنة (إكسل مجمّع) مع حركات البرنامج: الناقص في البرنامج + الزايد فيه =====
+// إكسل: أعمدة (التاريخ، حساب، البند، مصروف، إيراد). البرنامج: خزينة الحقن (تحصيلات + سندات موردين + حركات) + خزنة الكوفير (دفتر + قبض/بيع نقدي).
+let CXL=null;
+function cxlPad(n){ return String(n).padStart(2,'0'); }
+function cxlISO(y,m,d){ return y+'-'+cxlPad(m)+'-'+cxlPad(d); }
+function cxlSerial(n){ const d=new Date(Math.round((Number(n)-25569)*86400000)); return {y:d.getUTCFullYear(),m:d.getUTCMonth()+1,d:d.getUTCDate()}; }
+function cxlDays(a,b){ return Math.round((Date.parse(a)-Date.parse(b))/864e5); }
+function cxlParseDate(v,prev){   // بيرجع {date, fixed, bad}
+  if(typeof v==='number'){ const x=cxlSerial(v), c=[cxlISO(x.y,x.m,x.d)]; if(x.d<=12&&x.d!==x.m) c.push(cxlISO(x.y,x.d,x.m));
+    const ok=c.filter(t=>t>=prev), pick=(ok.length?ok:c).reduce((a,b)=>Math.abs(cxlDays(a,prev))<=Math.abs(cxlDays(b,prev))?a:b);
+    return {date:pick,fixed:c.length>1&&pick!==c[0]}; }
+  if(typeof v==='string'){ const m=v.trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{3,4})$/); if(m){ let y=+m[3], fx=false; if(y<1000){ y=+String(prev).slice(0,4); fx=true; } return {date:cxlISO(y,+m[2],+m[1]),fixed:fx}; } }
+  return {bad:true};
+}
+async function cxlLoad(inp){
+  const f=inp.files&&inp.files[0]; if(!f) return; const box=document.getElementById('cxl-body'); box.innerHTML='<div class="v24-warn">جاري قراءة الملف…</div>';
+  try{
+    await v24LoadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'}), grid=n=>XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:null});
+    const rows=[], bad=[]; let prev='2026-01-01', fixed=0;
+    grid(wb.SheetNames[0]).forEach((r,i)=>{ const out=Number(r[3])||0, inn=Number(r[4])||0; if(!(out||inn)) return; if(r[0]==null||String(r[0]).trim()===''||/^التاريخ/.test(String(r[0]).trim())) return; const pd=cxlParseDate(r[0],prev); if(pd.bad){ bad.push(i+1); return; } if(pd.date>prev) prev=pd.date; if(pd.fixed) fixed++; rows.push({row:i+1,date:pd.date,acct:String(r[1]==null?'':r[1]).trim(),item:String(r[2]==null?'':r[2]).trim(),out,inn,fixed:pd.fixed}); });
+    const tr=[]; const tn=wb.SheetNames.find(n=>/تحويل/.test(n)); if(tn) grid(tn).forEach((r,i)=>{ const amt=Number(r[2])||0; if(!amt) return; const v=r[0]; let c=[]; if(typeof v==='number'){ const x=cxlSerial(v); c=[cxlISO(x.y,x.m,x.d)]; if(x.d<=12&&x.d!==x.m) c.push(cxlISO(x.y,x.d,x.m)); } else if(typeof v==='string'){ const m=v.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if(m) c=[cxlISO(+m[3],+m[2],+m[1])]; } tr.push({row:i+1,dates:c,name:String(r[1]||''),amt}); });
+    CXL={file:f.name,rows,bad,fixed,tr}; cxlRun();
+  }catch(e){ console.error(e); box.innerHTML='<div class="v24-bad">تعذر قراءة الملف: '+v24Esc(e.message)+'</div>'; }
+}
+function cxlAppEntries(){
+  const E=[]; try{ getTreasuryLedger().forEach(e=>E.push({src:'حقن',date:e.date,dir:e.type==='in'?'in':'out',amt:Number(e.amount)||0,label:[e.category,e.party,e.desc].filter(Boolean).join(' — ')})); }catch(e){}
+  (V24D.pkLedger||[]).forEach(l=>E.push({src:'كوفير',date:l.date,dir:l.kind==='revenue'?'in':'out',amt:Number(l.amount)||0,label:[l.category,l.desc||l.note].filter(Boolean).join(' — ')}));
+  (V24D.pkAcct||[]).filter(a=>a.kind==='receipt'||a.kind==='sale_cash').forEach(a=>E.push({src:'كوفير',date:a.date,dir:'in',amt:Number(a.amount)||0,label:[a.customer,PK_KINDS[a.kind],a.ref].filter(Boolean).join(' — ')}));
+  return E.filter(e=>e.date&&e.amt>0);
+}
+function cxlRun(){
+  if(!CXL) return; const tol=Math.max(0,parseInt(v24v('cxl-tol'))||3), box=document.getElementById('cxl-body');
+  const lo=CXL.rows.reduce((m,r)=>r.date<m?r.date:m,'9999'), hi=CXL.rows.reduce((m,r)=>r.date>m?r.date:m,'0000');
+  const app=cxlAppEntries().filter(e=>e.date>=lo&&e.date<=hi); const idx={in:{},out:{}};
+  app.forEach(e=>{ const k=Math.round(e.amt*100); (idx[e.dir][k]=idx[e.dir][k]||[]).push(e); });
+  const matched=[], missing=[], pass=[0,tol,31];
+  const xl=CXL.rows.map(r=>({r,dir:r.inn?'in':'out',amt:r.inn||r.out})); const done=new Set();
+  pass.forEach((t,pi)=>{ xl.forEach((x,i)=>{ if(done.has(i)) return; const cand=(idx[x.dir][Math.round(x.amt*100)]||[]).filter(e=>!e.used&&Math.abs(cxlDays(e.date,x.r.date))<=t);
+    if(!cand.length) return; cand.sort((a,b)=>Math.abs(cxlDays(a.date,x.r.date))-Math.abs(cxlDays(b.date,x.r.date))); const e=cand[0]; e.used=true; done.add(i); matched.push({x,e,pi,diff:cxlDays(e.date,x.r.date)}); }); });
+  xl.forEach((x,i)=>{ if(!done.has(i)) missing.push(x); });
+  const extra=app.filter(e=>!e.used);
+  const tr=CXL.tr.map(t=>{ const f=app.find(e=>e.dir==='in'&&Math.round(e.amt*100)===Math.round(t.amt*100)&&(!t.dates.length||t.dates.some(d=>Math.abs(cxlDays(e.date,d))<=tol))); return {t,found:!!f}; });
+  const months={}; const M=m=>months[m]||(months[m]={xi:0,xo:0,ai:0,ao:0});
+  CXL.rows.forEach(r=>{ const m=M(r.date.slice(0,7)); m.xi+=r.inn; m.xo+=r.out; }); app.forEach(e=>{ const m=M(e.date.slice(0,7)); if(e.dir==='in') m.ai+=e.amt; else m.ao+=e.amt; });
+  CXL.res={matched,missing,extra,tr,months,lo,hi,tol};
+  const f0=n=>fmt(Math.round(n)), sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+  const xIn=sum(CXL.rows,r=>r.inn), xOut=sum(CXL.rows,r=>r.out), aIn=sum(app.filter(e=>e.dir==='in'),e=>e.amt), aOut=sum(app.filter(e=>e.dir==='out'),e=>e.amt);
+  const rowsHtml=(list,cols,max)=>list.slice(0,max).map(c=>'<tr>'+c.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+(list.length>max?`<tr><td colspan="${cols}" style="text-align:center;color:#888">… و ${list.length-max} حركة كمان (حمّل CSV)</td></tr>`:'');
+  const mh=Object.keys(months).sort().map(k=>{ const m=months[k]; const di=m.ai-m.xi, dO=m.ao-m.xo; return `<tr><td>${k}</td><td>${f0(m.xi)}</td><td>${f0(m.ai)}</td><td style="color:${Math.abs(di)>1?'#b42318':'#0f7b3a'};font-weight:700">${f0(di)}</td><td>${f0(m.xo)}</td><td>${f0(m.ao)}</td><td style="color:${Math.abs(dO)>1?'#b42318':'#0f7b3a'};font-weight:700">${f0(dO)}</td></tr>`; }).join('');
+  box.innerHTML=`<div class="v24-warn">الملف: <b>${v24Esc(CXL.file)}</b> — ${CXL.rows.length} حركة من ${CXL.lo||lo} لحد ${hi}. ${CXL.fixed?`<b>${CXL.fixed}</b> تاريخ اتصحّح (يوم/شهر مقلوبين) حسب ترتيب الصفوف. `:''}${CXL.bad.length?`<b style="color:#b42318">${CXL.bad.length}</b> صف تاريخه غير مقروء (أرقام الصفوف: ${CXL.bad.slice(0,8).join('، ')}).`:''}</div>
+   <div class="v24-kpis"><div class="v24-kpi"><div class="l">إيراد: إكسل / برنامج</div><div class="v">${f0(xIn)} / ${f0(aIn)}</div></div><div class="v24-kpi"><div class="l">مصروف: إكسل / برنامج</div><div class="v">${f0(xOut)} / ${f0(aOut)}</div></div>
+   <div class="v24-kpi"><div class="l">متطابق</div><div class="v" style="color:#0f7b3a">${matched.length}</div></div><div class="v24-kpi"><div class="l">ناقص في البرنامج</div><div class="v" style="color:#b42318">${missing.length}</div></div><div class="v24-kpi"><div class="l">زايد في البرنامج</div><div class="v" style="color:#8a6d00">${extra.length}</div></div></div>
+   <div class="v24-card" style="overflow:auto"><b>📆 المقارنة بالشهور</b> <small>(الفرق = البرنامج − الإكسل)</small><table class="v24-table" style="margin-top:8px"><thead><tr><th>الشهر</th><th>إيراد إكسل</th><th>إيراد برنامج</th><th>فرق</th><th>مصروف إكسل</th><th>مصروف برنامج</th><th>فرق</th></tr></thead><tbody>${mh}</tbody></table></div>
+   <div class="v24-card" style="overflow:auto"><b>❌ موجود في الإكسل وناقص في البرنامج (${missing.length})</b> <button class="btn" style="padding:2px 8px;font-size:11px" onclick="cxlCsv('missing')">📥 CSV</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>صف</th><th>التاريخ</th><th>الحساب</th><th>البند</th><th>إيراد</th><th>مصروف</th></tr></thead><tbody>${rowsHtml(missing.map(x=>[x.r.row,x.r.date+(x.r.fixed?' ⚠️':''),v24Esc(x.r.acct),v24Esc(x.r.item),x.r.inn?f0(x.r.inn):'',x.r.out?f0(x.r.out):'']),6,400)}</tbody></table></div>
+   <div class="v24-card" style="overflow:auto"><b>➕ موجود في البرنامج وغير موجود في الإكسل (${extra.length})</b> <button class="btn" style="padding:2px 8px;font-size:11px" onclick="cxlCsv('extra')">📥 CSV</button><table class="v24-table" style="margin-top:8px"><thead><tr><th>الخزنة</th><th>التاريخ</th><th>البيان</th><th>إيراد</th><th>مصروف</th></tr></thead><tbody>${rowsHtml(extra.map(e=>[e.src,e.date,v24Esc(e.label),e.dir==='in'?f0(e.amt):'',e.dir==='out'?f0(e.amt):'']),5,400)}</tbody></table></div>
+   ${tr.length?`<div class="v24-card"><b>🔁 شيت التحويلات</b><table class="v24-table" style="margin-top:8px"><thead><tr><th>الاسم</th><th>المبلغ</th><th>موجود في البرنامج؟</th></tr></thead><tbody>${tr.map(x=>`<tr><td>${v24Esc(x.t.name)}</td><td>${f0(x.t.amt)}</td><td style="font-weight:700;color:${x.found?'#0f7b3a':'#b42318'}">${x.found?'✔ موجود':'✖ ناقص'}</td></tr>`).join('')}</tbody></table></div>`:''}
+   <div class="v24-card"><b>⚠️ تواريخ الإكسل المشبوهة</b><p style="font-size:12px;margin-top:6px">الحركات اللي تاريخها فيه ⚠️ كان يوم/شهر مقلوب في الملف (مثلاً 3/1 اتقرا 1 مارس بدل 3 يناير) واتصلح حسب ترتيب الصفوف. المطابقة بتسمح بفرق ${tol} أيام، ولو المبلغ متطابق والتاريخ بعيد (لحد 31 يوم) بتعتبره متطابق مع علامة.</p></div>`;
+}
+function cxlCsv(which){
+  const R=CXL&&CXL.res; if(!R) return; const lines=[which==='missing'?['صف','التاريخ','الحساب','البند','إيراد','مصروف']:['الخزنة','التاريخ','البيان','إيراد','مصروف']];
+  if(which==='missing') R.missing.forEach(x=>lines.push([x.r.row,x.r.date,x.r.acct,x.r.item,x.r.inn||'',x.r.out||''])); else R.extra.forEach(e=>lines.push([e.src,e.date,e.label,e.dir==='in'?e.amt:'',e.dir==='out'?e.amt:'']));
+  const csv='\ufeff'+lines.map(r=>r.map(x=>'"'+String(x).replace(/"/g,'""')+'"').join(',')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})); a.download=(which==='missing'?'ناقص_في_البرنامج':'زايد_في_البرنامج')+'.csv'; a.click();
+}
+// ترحيل مستحقات 2025: الزكاة المدفوعة في 2026 + المرتبات المدفوعة حتى 15/1/2026 = سداد التزامات سنة سابقة، مش مصروف 2026
+function treasuryTagPrior(){
+  if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; }
+  const cutoff=prompt('المرتبات المدفوعة لحد أنهي تاريخ تتحسب مستحقة عن 2025؟ (الزكاة كلها في 2026 بتترحّل)','2026-01-15'); if(!cutoff) return;
+  const hit=treasury.filter(t=>t.type==='out'&&!t.priorYear&&t.date&&t.date>='2026-01-01'&&(t.category==='زكاة'||(t.category==='مرتبات وأجور'&&t.date<=cutoff)));
+  if(!hit.length){ alert('مفيش حركات زكاة أو مرتبات مطابقة (أو اتحدّدت قبل كده).'); return; }
+  const by={}; hit.forEach(t=>{ by[t.category]=by[t.category]||{n:0,v:0}; by[t.category].n++; by[t.category].v+=Number(t.amount)||0; });
+  const lines=Object.entries(by).map(([k,x])=>'• '+k+': '+x.n+' حركة بإجمالي '+fmt(Math.round(x.v))+' ج.م').join('\n');
+  if(!confirm('هتترحّل كمستحقات سنة 2025 (مش مصروف 2026):\n'+lines+'\n\nبتظهر في قائمة التدفق النقدي كسطر منفصل «سداد مستحقات سنوات سابقة»، وبتتشال من المصروفات والتسوية. نكمّل؟')) return;
+  hit.forEach(t=>{ t.priorYear='2025'; });
+  saveAll(); try{ renderTreasuryPage(); }catch(e){} try{ if(typeof renderFinancials==='function') renderFinancials(); }catch(e){}
+  alert('تم ترحيل '+hit.length+' حركة لمستحقات 2025');
+}
+// ===== خامات متعددة + صبغة في سجل الإنتاج الواحد =====
+// سجل الإنتاج القديم: material + matDrawnKg (خامة واحدة). الجديد: mix=[{m,kg}] (الخامات الأساسية) + pigment={name,kg}. matDrawnKg = مجموع كجم الخامات الأساسية.
+function prodMatLines(p){
+  const L=[];
+  if(Array.isArray(p.mix)&&p.mix.length){ p.mix.forEach(x=>{ if(x&&x.m&&Number(x.kg)>0) L.push({material:x.m,kg:Number(x.kg)}); }); }
+  else if(p.material){ L.push({material:p.material,kg:Number(p.matDrawnKg)||0,legacy:true}); }
+  if(p.pigment&&p.pigment.name&&Number(p.pigment.kg)>0) L.push({material:p.pigment.name,kg:Number(p.pigment.kg),pigment:true});
+  return L;
+}
+// تكلفة الخامات الفعلية للسجل (كل خامة × سعرها في الشهر) — الخامة القديمة بدون وزن مسحوب ترجع للحساب النظري
+function prodMatCost(p,year,monthName){
+  let cost=0;
+  prodMatLines(p).forEach(l=>{ const price=getMaterialPriceValue(l.material,year,monthName); if(!(price>0)) return;
+    if(l.kg>0) cost+=l.kg*price; else if(l.legacy){ const wt=getProductUnitWeight(p.product); if(wt>0) cost+=(p.actual||0)*wt*price; } });
+  return cost;
+}
+// للحساب بوزن الوحدة النظري: متوسط سعر الكجم للخامات الأساسية (مرجّح بكميات الخلطة) + تكلفة الصبغة كمبلغ مباشر للسجل
+function prodMixInfo(p,year,monthName){
+  const base=prodMatLines(p).filter(l=>!l.pigment); let kg=0,val=0;
+  if(Array.isArray(p.mix)&&p.mix.length>1){ base.forEach(l=>{ kg+=l.kg; val+=l.kg*getMaterialPriceValue(l.material,year,monthName); }); }
+  const price=(kg>0)?val/kg:(p.material?getMaterialPriceValue(p.material,year,monthName):0);
+  const pigCost=(p.pigment&&p.pigment.name&&Number(p.pigment.kg)>0)?Number(p.pigment.kg)*getMaterialPriceValue(p.pigment.name,year,monthName):0;
+  const names=base.map(l=>l.material);
+  return {price,pigCost,names:names.length?names:(p.material?[p.material]:[]),lines:base};
+}
+function prodMixOptions(sel){ return '<option value="">اختر الخامة...</option>'+Object.keys(materialPrices).map(m=>`<option${m===sel?' selected':''}>${v24Esc(m)}</option>`).join(''); }
+function prodMixAddRow(mat,kg){
+  const box=document.getElementById('prod-mix-rows'); if(!box) return; const d=document.createElement('div'); d.className='prod-mx-row'; d.style.cssText='display:flex;gap:6px;margin-top:6px;align-items:center';
+  d.innerHTML='<select class="prod-mx-mat" style="flex:1">'+prodMixOptions(mat||'')+'</select><input type="number" class="prod-mx-kg" placeholder="كجم" min="0" step="0.1" style="width:90px" value="'+(kg||'')+'"><button type="button" class="btn" style="padding:2px 8px" onclick="this.parentElement.remove()">✕</button>';
+  box.appendChild(d);
+}
+function prodMixReset(p){
+  const box=document.getElementById('prod-mix-rows'); if(box) box.innerHTML='';
+  const pn=document.getElementById('prod-pig-name'); if(pn) pn.innerHTML='<option value="">— بدون صبغة —</option>'+Object.keys(materialPrices).map(m=>`<option>${v24Esc(m)}</option>`).join('');
+  document.getElementById('prod-pig-kg').value='';
+  if(!p) return;
+  if(Array.isArray(p.mix)&&p.mix.length>1){ p.mix.slice(1).forEach(x=>prodMixAddRow(x.m,x.kg)); }
+  if(p.pigment&&p.pigment.name){ pn.value=p.pigment.name; document.getElementById('prod-pig-kg').value=p.pigment.kg||''; }
+}
+function prodMixCollect(primaryMat,primaryKg){   // بيرجع {mix, pigment, drawn} أو {err}
+  const extras=[...document.querySelectorAll('#prod-mix-rows .prod-mx-row')].map(r=>({m:r.querySelector('.prod-mx-mat').value,kg:Number(r.querySelector('.prod-mx-kg').value)||0})).filter(x=>x.m||x.kg);
+  const pigName=document.getElementById('prod-pig-name').value, pigKg=Number(document.getElementById('prod-pig-kg').value)||0;
+  if(pigName&&!(pigKg>0)) return {err:'اكتب وزن الصبغة (كجم)'}; if(!pigName&&pigKg>0) return {err:'اختر اسم الصبغة'};
+  let mix=null, drawn=primaryKg;
+  if(extras.length){
+    if(!primaryMat||!(primaryKg>0)) return {err:'لما تضيف خامات تانية لازم تختار الخامة الأولى وتكتب وزنها (كجم)'};
+    for(const x of extras){ if(!x.m||!(x.kg>0)) return {err:'كل خامة إضافية لازم يكون ليها اسم ووزن (كجم)'}; }
+    mix=[{m:primaryMat,kg:primaryKg},...extras.map(x=>({m:x.m,kg:x.kg}))]; drawn=mix.reduce((t,x)=>t+x.kg,0);
+  }
+  return {mix,drawn,pigment:pigName?{name:pigName,kg:pigKg}:null};
 }
 // حفظ فواتير التعبئة: أي خطأ يظهر برسالة، ونجاح الحفظ يظهر بتأكيد
 (function(){
@@ -9495,7 +9628,8 @@ function v24CostResetOv(){
   calcFinancials=function(){
     const f=_cf.apply(this,arguments); const {year,months}=f;
     const inP=t=>t&&t.date&&finDateInPeriod(t.date,year,months);
-    const tin=treasury.filter(t=>t.type==='in'&&inP(t)), tout=treasury.filter(t=>t.type==='out'&&inP(t));
+    const tin=treasury.filter(t=>t.type==='in'&&inP(t)), toutAll=treasury.filter(t=>t.type==='out'&&inP(t)), tout=toutAll.filter(t=>!t.priorYear);
+    const priorRows={}; toutAll.filter(t=>t.priorYear).forEach(t=>{ const k=(t.category||'أخرى')+' — مستحق سنة '+t.priorYear; priorRows[k]=(priorRows[k]||0)+(Number(t.amount)||0); }); const priorOut=Object.values(priorRows).reduce((a,b)=>a+b,0);
     const sum=a=>a.reduce((s,t)=>s+(Number(t.amount)||0),0);
     const maint=sum(tout.filter(t=>t.category===V24_MAINT_CAT));
     const otherIncome=sum(tin.filter(t=>t.category==='إيرادات أخرى'));
@@ -9517,7 +9651,8 @@ function v24CostResetOv(){
     f.finInRows=finInRows; f.finOutRows=finOutRows;
     f.finIn=Object.values(finInRows).reduce((a,b)=>a+b,0); f.finOut=Object.values(finOutRows).reduce((a,b)=>a+b,0);
     f.estAdj=estimated-actualEst; // تقدير الإيجار/الرواتب/الكهرباء ناقص الفعلي من الخزينة
-    f.totalCashMove=f.netCashFlow+f.finIn-f.finOut+f.estAdj;
+    f.priorRows=priorRows; f.priorOut=priorOut;
+    f.totalCashMove=f.netCashFlow+f.finIn-f.finOut+f.estAdj-priorOut;
     return f;
   };
 })();
@@ -12721,8 +12856,7 @@ function finPlCompute(from,to,basis){
   purchases.forEach(p=>{ const sup=p.supplier||'غير محدد'; put(ensure(p.matLink?rawBy:otBy,sup),p.date,p.total); });
   supplierPayments.forEach(p=>put(ensure(payBy,p.supplier||'غير محدد'),p.date,p.amount));
   const useLinked=Object.values(rawBy).reduce((t,a)=>t+sum(a),0)>0;
-  const prodMat=Z(); production.forEach(prod=>{ const i=ix[(prod.date||'').slice(0,7)]; if(i===undefined) return; const price=getMaterialPriceValue(prod.material,yr(i),mn(i)); if(price<=0) return;
-    if(prod.matDrawnKg>0) prodMat[i]+=prod.matDrawnKg*price; else { const wt=getProductUnitWeight(prod.product); if(wt>0) prodMat[i]+=(prod.actual||0)*wt*price; } });
+  const prodMat=Z(); production.forEach(prod=>{ const i=ix[(prod.date||'').slice(0,7)]; if(i===undefined) return; prodMat[i]+=prodMatCost(prod,yr(i),mn(i)); });
   const elec=ms.map((_,i)=>getElecValue(yr(i),mn(i)));
   const supL=[]; const addL=(arr,l,v)=>{ if(v.some(x=>x)) arr.push({l,v}); };
   if(accr){
@@ -13086,6 +13220,7 @@ function pmrMachinesCompare(list,year){
   v24AddPage('finance','fin-pl-monthly','📈 قائمة الأرباح والخسائر (شهرية)',finRenderPL,`<div class="p-content"><div class="v24-warn" id="finpl-note"></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><label style="font-size:12px">من <input type="month" id="finpl-from" onchange="finRenderPL()"></label><label style="font-size:12px">إلى <input type="month" id="finpl-to" onchange="finRenderPL()"></label><select id="finpl-basis" onchange="finRenderPL()" style="padding:6px 10px"><option value="accrual">أساس الاستحقاق</option><option value="cash">الأساس النقدي</option></select><button class="btn" onclick="finPlPrint()">🖨 طباعة</button><button class="btn" onclick="finPlCsv()">📄 تصدير CSV</button></div><div class="v24-kpis" id="finpl-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="finpl-body"></div></div><div id="finpl-audit"></div></div>`);
   v24AddPage('production','mold-contrib','⚙️ مساهمة الاسطمبة / ساعة ماكينة',moldRender,`<div class="p-content"><div class="v24-warn" id="mc-note"></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select id="mc-year" onchange="moldRender()"></select><select id="mc-month" onchange="moldRender()"></select><select id="mc-machine" onchange="moldRender()"></select><select id="mc-by" onchange="moldRender()"><option value="mold">حسب الاسطمبة</option><option value="product">حسب المنتج</option></select><label style="font-size:12px">ساعات الوردية <input type="number" id="mc-sh" min="1" max="24" step="0.5" style="width:70px" onchange="moldRender()"></label><label style="font-size:12px">ساعات متاحة/شهر <input type="number" id="mc-avail" min="1" style="width:80px" onchange="moldRender()"></label><label style="font-size:12px"><input type="checkbox" id="mc-dep" onchange="moldRender()"> احسب إهلاك الاسطمبة بالحقنة</label><button class="btn" onclick="moldRender()">🔄 تحديث</button><button class="btn btn-primary" onclick="moldPdf()">📄 حفظ PDF</button></div><div class="v24-kpis" id="mc-kpis"></div><div id="mc-body"></div></div>`);
   v24AddPage('finance','annual-report','📊 تقرير الأداء السنوي',annRender,`<div class="p-content"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select id="ann-year" onchange="annRender()"></select><button class="btn" onclick="annRender()">🔄 تحديث</button><button class="btn btn-primary" onclick="annPdf()">📄 حفظ PDF</button></div><div id="ann-body"></div></div>`);
+  v24AddPage('finance','cash-xl','🔍 مطابقة الخزنة مع إكسل',()=>{},`<div class="p-content"><div class="v24-warn">ارفع ملف الخزنة (Excel): الأعمدة التاريخ | حساب | البند | مصروف | إيراد. البرنامج بيقارنه بحركات خزينة الحقن وخزنة الكوفير ويطلع الناقص والزايد. المقارنة بالمبلغ والتاريخ وبتعدّل التواريخ اللي يوم/شهر فيها مقلوب. مفيش أي تعديل في بياناتك.</div><div class="v24-card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input type="file" id="cxl-file" accept=".xlsx,.xls" onchange="cxlLoad(this)"><label style="font-size:12px">سماح فرق التاريخ (أيام) <input type="number" id="cxl-tol" value="3" min="0" max="30" style="width:60px" onchange="cxlRun()"></label></div></div><div id="cxl-body"></div></div>`);
   v24AddPage('finance','openbal','📌 أرصدة افتتاحية 2025',v24RenderOpenBal,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">سجّل رصيد كل عميل ومورد ومالك منقول من سنة 2025. بيظهر في كشف الحساب باسم «رصيد افتتاحي منقول من 2025».</p><div id="ob-body"></div></div>`);
   v24AddPage('finance','reroute','🔀 تصحيح توجيه الحركات',v24RenderReroute,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">بينقل حركات عملاء التعبئة والتغليف (أحمد مصطفى، اسلام سليمان/سليمان بلاست، محمد صلاح/زاد، الشيف مصطفى) وبيع الكراتين من خزينة الحقن لأماكنها الصح، من غير ما تعيد أي شغل.</p><div id="rr-body"></div></div>`);
   v24AddPage('finance','fixcash','🧮 تطبيق تصحيحات الخزنة',v24RenderFix,`<div class="p-content"><p style="font-size:12px;color:#666;margin-bottom:10px">تصحيحات مقارنة الخزنة بالشيتات (1/11): إضافة الناقص، حذف المكرر والزايد، وتوحيد المبالغ. بمعاينة قبل التنفيذ وزرار تراجع.</p><div id="fx-body"></div></div>`);
