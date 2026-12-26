@@ -6377,7 +6377,9 @@ function calcFinancials(){
 
   // === COGS — تكلفة البضاعة المباعة ===
   // 1. تكاليف الخامات من المشتريات المرتبطة (matLink) في الفترة
-  const rawMatCost = purchases.filter(p=>finDateInPeriod(p.date,year,months)&&p.matLink).reduce((t,p)=>t+(p.total||0),0);
+  const rawMatGross = purchases.filter(p=>finDateInPeriod(p.date,year,months)&&p.matLink).reduce((t,p)=>t+(p.total||0),0);
+  const purchRet = purchaseReturns.filter(r=>!r.wasteSale&&finDateInPeriod(r.date,year,months)).reduce((t,r)=>t+(Number(r.total)||0),0);   // مرتجعات مشتريات الخامات بتخصم من تكلفتها
+  const rawMatCost = rawMatGross>0 ? Math.max(0,rawMatGross-purchRet) : 0;
   // 2. تكاليف الخامات من الإنتاج — لكل سجل: لو متسجل وزن الخامة المسحوبة فعلياً بنستخدمه (الأدق، بياخد الهالك في الاعتبار)،
   //    ولو مش متسجل بنرجع للحساب النظري (وزن الوحدة القياسي × عدد القطع السليمة)
   let matCostFromPrices = 0;
@@ -12860,11 +12862,13 @@ function finPlCompute(from,to,basis){
   purchases.forEach(p=>{ const sup=p.supplier||'غير محدد'; put(ensure(p.matLink?rawBy:otBy,sup),p.date,p.total); });
   supplierPayments.forEach(p=>put(ensure(payBy,p.supplier||'غير محدد'),p.date,p.amount));
   const useLinked=Object.values(rawBy).reduce((t,a)=>t+sum(a),0)>0;
+  const retBy={}, retAr=Z(); purchaseReturns.forEach(r=>{ if(r.wasteSale) return; put(retAr,r.date,r.total); put(ensure(retBy,r.supplier||'غير محدد'),r.date,r.total); });
   const prodMat=Z(); production.forEach(prod=>{ const i=ix[(prod.date||'').slice(0,7)]; if(i===undefined) return; prodMat[i]+=prodMatCost(prod,yr(i),mn(i)); });
   const elec=ms.map((_,i)=>getElecValue(yr(i),mn(i)));
   const supL=[]; const addL=(arr,l,v)=>{ if(v.some(x=>x)) arr.push({l,v}); };
   if(accr){
     if(useLinked) Object.keys(rawBy).sort().forEach(s=>addL(supL,s+' — خامات',rawBy[s])); else addL(supL,'تكلفة الخامات (من الإنتاج × أسعار الخامات)',prodMat);
+    if(useLinked) addL(supL,'مرتجعات مشتريات الخامات (خصم من التكلفة)',retAr.map(x=>-x));
     Object.keys(otBy).sort().forEach(s=>addL(supL,s+' — مشتريات أخرى',otBy[s]));
   } else Object.keys(payBy).sort().forEach(s=>addL(supL,s+' — مدفوع',payBy[s]));
   addL(supL,'الكهرباء',elec);
@@ -12886,7 +12890,7 @@ function finPlCompute(from,to,basis){
   const cogs=ms.map((_,i)=>open[i]+purch[i]-close[i]), gross=ms.map((_,i)=>rev[i]-cogs[i]);
   const opexTot=opx.length?plus(...opx.map(x=>x.v)):Z(), net=ms.map((_,i)=>gross[i]-opexTot[i]+oth[i]);
   // تدقيق الموردين: مشتريات الفترة مقابل المدفوع
-  const audit=[...new Set([...Object.keys(rawBy),...Object.keys(otBy),...Object.keys(payBy)])].map(s=>({s,purch:sum(rawBy[s]||Z())+sum(otBy[s]||Z()),paid:sum(payBy[s]||Z())})).filter(a=>a.purch||a.paid).sort((a,b)=>b.purch-a.purch);
+  const audit=[...new Set([...Object.keys(rawBy),...Object.keys(otBy),...Object.keys(payBy),...Object.keys(retBy)])].map(s=>({s,purch:sum(rawBy[s]||Z())+sum(otBy[s]||Z())-sum(retBy[s]||Z()),paid:sum(payBy[s]||Z())})).filter(a=>a.purch||a.paid).sort((a,b)=>b.purch-a.purch);
   const undated=purchases.filter(p=>!(p.date)).reduce((t,p)=>({n:t.n+1,v:t.v+(+p.total||0)}),{n:0,v:0});
   return {from,to,basis:accr?'accrual':'cash',ms,rev,supL,opx,oth,open,close,useLinked,useStock,purch,cogs,gross,opexTot,net,audit,undated,sum};
 }
@@ -12936,7 +12940,7 @@ function finRenderPL(){
   document.getElementById('finpl-kpis').innerHTML=kp(R.basis==='accrual'?'إيرادات المبيعات':'التحصيلات',pkF(nr))+kp('مجمل الربح',pkF(gr),gr<0?'#c62828':'#2e7d32')+kp('صافي الربح / (الخسارة)',pkF(nt),nt<0?'#c62828':'#2e7d32')+kp('هامش صافي الربح',nr?pkPct(nt/nr):'—');
   body.innerHTML=finPlTable(R,true);
   const au=document.getElementById('finpl-audit');
-  if(au) au.innerHTML=R.audit.length?`<div class="card" style="margin-top:12px"><div class="card-body" style="padding:10px;overflow:auto"><b>تدقيق الموردين — مشتريات الفترة مقابل المدفوع</b><table class="v24-table" style="margin-top:6px"><thead><tr><th>المورد</th><th>مشتريات الفترة</th><th>مدفوع الفترة</th><th>الفرق (زيادة المستحق)</th></tr></thead><tbody>${R.audit.map(a=>`<tr><td>${v24Esc(a.s)}</td><td>${pkF(a.purch)}</td><td>${pkF(a.paid)}</td><td>${pkF(a.purch-a.paid)}</td></tr>`).join('')}</tbody></table></div></div>`:'';
+  if(au) au.innerHTML=R.audit.length?`<div class="card" style="margin-top:12px"><div class="card-body" style="padding:10px;overflow:auto"><b>تدقيق الموردين — مشتريات الفترة مقابل المدفوع</b><table class="v24-table" style="margin-top:6px"><thead><tr><th>المورد</th><th>مشتريات الفترة (بعد المرتجعات)</th><th>مدفوع الفترة</th><th>الفرق (زيادة المستحق)</th></tr></thead><tbody>${R.audit.map(a=>`<tr><td>${v24Esc(a.s)}</td><td>${pkF(a.purch)}</td><td>${pkF(a.paid)}</td><td>${pkF(a.purch-a.paid)}</td></tr>`).join('')}</tbody></table></div></div>`:'';
   const accr=R.basis==='accrual';
   document.getElementById('finpl-note').innerHTML=(accr?'<b>أساس الاستحقاق (هي المرجع لقائمة الدخل والميزانية في القوائم المالية):</b> الإيراد = فواتير البيع بتاريخها. الخامات = '+(R.useLinked?'فواتير الشراء المرتبطة بخامة':'تكلفة الإنتاج × أسعار الخامات (مفيش فواتير شراء مرتبطة بخامة في الفترة)')+'، ومعاها المشتريات الأخرى والكهرباء. الإهلاك والفوائد مقسمين على 12 شهر.':'<b>الأساس النقدي (زي قائمة التدفق):</b> الإيراد = تحصيلات العملاء، والموردين = سندات الدفع الفعلية، والمصاريف الثابتة والكهرباء والفوائد بالاستحقاق.')
    +(R.useStock?'':(accr?'<br>• مخزون أول/آخر المدة مش بيتحسب هنا لأن تكلفة الخامات محسوبة من الإنتاج.':''))
