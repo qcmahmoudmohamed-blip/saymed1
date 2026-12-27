@@ -797,6 +797,7 @@ tr:hover td{background:#fafaf8}
     </select>
     <button class="btn" id="btn-pur-annual" onclick="togglePurAnnual()" style="height:38px;white-space:nowrap">📆 السنة كلها</button>
     <button class="btn" onclick="exportPurchasesCSV()" style="height:38px">📥 CSV</button>
+    <button class="btn" onclick="openPurchaseReturnModal()" style="height:38px">🔄 مرتجع مشتريات</button>
   </div>
   <div class="cards-row" id="pur-summary-cards" style="margin-bottom:16px"></div>
   <div class="card">
@@ -5851,8 +5852,9 @@ function buildPurchaseReturnHtml(r){
 }
 function deletePurchaseReturn(id){
   if(!confirm('هتحذف المرتجع ده؟'))return;
-  purchaseReturns=purchaseReturns.filter(r=>r.id!==id);
+  purchaseReturns=purchaseReturns.filter(r=>String(r.id)!==String(id));
   saveAll();renderSupplierAccounts();renderSupplierStatement();
+  try{ if(document.getElementById('page-purchases').classList.contains('active')) renderPurchases(); }catch(e){}
 }
 
 // ===== الخزينة (TREASURY) — سجل حركة الفلوس الداخلة والخارجة تحت كل بند =====
@@ -7347,6 +7349,20 @@ function populatePurFilters(){
   if(!mSel.options.length)mSel.innerHTML=MONTHS_AR.map((m,i)=>`<option value="${String(i+1).padStart(2,'0')}">${m}</option>`).join('');
   mSel.value=pm||String(new Date().getMonth()+1).padStart(2,'0');
 }
+function getPurReturns(){
+  const y=document.getElementById('pur-year').value,m=document.getElementById('pur-month').value, cat=document.getElementById('pur-cat').value;
+  return purchaseReturns.filter(r=>{
+    if(purAnnualMode){ if(!(r.date||'').startsWith(y)) return false; } else { if(!(r.date||'').startsWith(`${y}-${m}`)) return false; }
+    if(cat&&cat!=='خامة بلاستيك') return false;   // المرتجعات خامات
+    return true;
+  });
+}
+function editPurchaseReturn(id){
+  const r=purchaseReturns.find(x=>String(x.id)===String(id)); if(!r) return;
+  openPurchaseReturnModal(); document.getElementById('pret-edit-id').value=r.id;
+  document.getElementById('pret-date').value=r.date||''; const sel=document.getElementById('pret-supplier-sel'); if(r.supplier&&![...sel.options].some(o=>o.value===r.supplier)) sel.insertAdjacentHTML('beforeend','<option>'+v24Esc(r.supplier)+'</option>'); sel.value=r.supplier||'';
+  document.getElementById('pret-item').value=r.item||''; document.getElementById('pret-qty').value=r.qty||''; document.getElementById('pret-unit-price').value=r.unitPrice||''; document.getElementById('pret-total').value=r.total||''; document.getElementById('pret-notes').value=r.notes||'';
+}
 function getPurData(){
   const y=document.getElementById('pur-year').value,m=document.getElementById('pur-month').value;
   const cat=document.getElementById('pur-cat').value;
@@ -7363,16 +7379,33 @@ function renderPurchases(){
   const total=data.reduce((s,p)=>s+(p.total||0),0);
   const cash=data.filter(p=>p.payment==='كاش').reduce((s,p)=>s+(p.total||0),0);
   const credit=data.filter(p=>p.payment==='آجل').reduce((s,p)=>s+(p.total||0),0);
+  const rets=getPurReturns(), retTotal=rets.reduce((s,r)=>s+(r.total||0),0);
   document.getElementById('pur-summary-cards').innerHTML=`
     <div class="metric"><div class="label">إجمالي المشتريات</div><div class="value" style="color:var(--c-danger)">${fmt(Math.round(total))}</div><div class="sub">ج.م</div></div>
     <div class="metric"><div class="label">عدد الفواتير</div><div class="value">${data.length}</div><div class="sub">فاتورة</div></div>
     <div class="metric"><div class="label">مدفوع كاش</div><div class="value">${fmt(Math.round(cash))}</div><div class="sub">ج.م</div></div>
     <div class="metric"><div class="label">آجل / مؤجل</div><div class="value" style="color:var(--c-warn)">${fmt(Math.round(credit))}</div><div class="sub">ج.م</div></div>
+    <div class="metric"><div class="label">مرتجعات (${rets.length})</div><div class="value" style="color:var(--c-success)">${retTotal?'−'+fmt(Math.round(retTotal)):'0'}</div><div class="sub">ج.م</div></div>
+    <div class="metric"><div class="label">صافي المشتريات</div><div class="value">${fmt(Math.round(total-retTotal))}</div><div class="sub">بعد المرتجعات</div></div>
   `;
-  const sorted=[...data].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const sorted=[...data.map(x=>Object.assign({},x,{_t:'p'})),...rets.map(x=>Object.assign({},x,{_t:'r'}))].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.id||0)-(a.id||0));
   document.getElementById('pur-table-body').innerHTML=sorted.length?`
     <table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th>الفئة</th><th>البيان</th><th>الكمية</th><th>الإجمالي (ج.م)</th><th>الدفع</th><th>ملاحظات</th><th></th></tr></thead>
-    <tbody>${sorted.map(p=>`<tr>
+    <tbody>${sorted.map(p=>p._t==='r'?`<tr style="background:#f1faf4">
+      <td>${p.date||'—'}</td>
+      <td><span class="badge" style="background:#e1f5ee;color:#0f6e56">${p.wasteSale?'بيع كسر':'مرتجع'} #${p.id}</span></td>
+      <td><strong>${v24Esc(p.supplier||'—')}</strong></td>
+      <td><span class="badge" style="background:#e1f5ee;color:#0f6e56">${p.wasteSale?'بيع كسر للمورد':'مرتجع مشتريات'}</span></td>
+      <td style="font-size:12px">${v24Esc(p.item||'—')}</td>
+      <td>${p.qty?`${p.qty}`:''}</td>
+      <td><strong style="color:var(--c-success)">−${fmt(p.total||0)}</strong></td>
+      <td><span class="badge badge-blue">خصم من رصيد المورد</span></td>
+      <td style="font-size:11px;color:var(--c-muted)">${v24Esc(p.notes||'')}</td>
+      <td style="white-space:nowrap">
+        <button class="btn" style="padding:3px 8px;font-size:11px" onclick="editPurchaseReturn(${p.id})">✏️</button>
+        <button class="btn" style="padding:3px 8px;font-size:11px;color:var(--c-danger)" onclick="deletePurchaseReturn(${p.id})">🗑</button>
+      </td>
+    </tr>`:`<tr>
       <td>${p.date||'—'}</td>
       <td><span class="badge badge-blue">${p.invoice||'—'}</span></td>
       <td><strong>${p.supplier||'—'}</strong></td>
@@ -7507,6 +7540,7 @@ function exportPurchasesCSV(){
   const esc=v=>String(v??'').replace(/,/g,'،');
   let csv='التاريخ,الفاتورة,المورد,الفئة,البيان,الكمية,الوحدة,سعر الوحدة,الإجمالي,الدفع,ملاحظات\n';
   data.forEach(p=>csv+=[esc(p.date),esc(p.invoice),esc(p.supplier),esc(p.cat),esc(p.desc),p.qty||0,esc(p.unit),p.unitPrice||0,p.total||0,esc(p.payment),esc(p.notes)].join(',')+'\n');
+  getPurReturns().forEach(r=>csv+=[esc(r.date),esc('مرتجع #'+r.id),esc(r.supplier),esc(r.wasteSale?'بيع كسر للمورد':'مرتجع مشتريات'),esc(r.item),r.qty||0,'',r.unitPrice||0,-(r.total||0),esc('خصم من رصيد المورد'),esc(r.notes)].join(',')+'\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'}));
   a.download='مشتريات_سايمد.csv';a.click();
 }
