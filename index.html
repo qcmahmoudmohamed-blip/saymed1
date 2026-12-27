@@ -998,6 +998,7 @@ tr:hover td{background:#fafaf8}
       <select id="inv-cons-mode" onchange="invSetCons()" style="padding:6px 10px" title="طريقة حساب استهلاك الخامة في رصيدها"><option value="auto">الاستهلاك: المسحوب فعلياً، وإلا النظري</option><option value="actual">الاستهلاك: المسحوب فعلياً فقط (الموردة − المسحوبة)</option></select>
       <label style="font-size:12px"><input type="checkbox" id="inv-net-ret" onchange="invSetCons()"> اخصم مرتجعات الموردين</label>
       <span id="inv-cons-hint" style="font-size:11px;color:#888;flex-basis:100%"></span>
+      <div id="inv-ret-link" style="flex-basis:100%"></div>
       <label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="inv-pdf-nz" checked> الأصناف برصيد فقط</label>
       <button class="btn btn-primary" onclick="invSavePdf()" style="height:38px">📄 حفظ PDF</button>
     </div>
@@ -1585,6 +1586,10 @@ tr:hover td{background:#fafaf8}
     </div>
   </div>
   <div class="form-group"><label>الصنف المرتجع</label><input id="pret-item" placeholder="مثال: مخرز أزرق"></div>
+  <div class="form-row">
+    <div class="form-group"><label>الخامة في المخزن (بتنقص من رصيدها)</label><select id="pret-mat"><option value="">— غير مرتبط بالمخزن —</option></select></div>
+    <div class="form-group"><label>نوع المرتجع</label><select id="pret-kind"><option value="goods">بضاعة (بتنقص الكمية من المخزن)</option><option value="price">فرق سعر / خصم (من غير كمية)</option></select></div>
+  </div>
   <div class="form-row">
     <div class="form-group"><label>الكمية</label><input type="number" id="pret-qty" min="0" step="0.001" placeholder="0" oninput="calcPretTotal()"></div>
     <div class="form-group"><label>سعر الوحدة (ج.م)</label><input type="number" id="pret-unit-price" min="0" step="0.01" placeholder="0" oninput="calcPretTotal()"></div>
@@ -5793,6 +5798,7 @@ function deleteSupplierPayment(id){
 
 // ===== مرتجعات المشتريات (PURCHASE RETURNS) — مرتجع بضاعة لمورد، بيخصم من رصيده المستحق بدون أي حركة خزينة (مفيش فلوس بتطلع فعلياً) =====
 function openPurchaseReturnModal(encodedSupplier){
+  try{ const ms=invGetAllMaterials(); document.getElementById('pret-mat').innerHTML='<option value="">— غير مرتبط بالمخزن —</option>'+ms.map(m=>`<option value="${v24Esc(m)}">${v24Esc(m)}</option>`).join(''); document.getElementById('pret-kind').value='goods'; }catch(e){}
   const allSuppliers=[...new Set([...suppliersList,...purchases.map(p=>p.supplier).filter(Boolean)])].sort();
   const supSel=document.getElementById('pret-supplier-sel');
   supSel.innerHTML='<option value="">اختر مورد...</option>'+allSuppliers.map(s=>`<option value="${s}">${s}</option>`).join('');
@@ -5823,7 +5829,9 @@ function savePurchaseReturn(){
     qty:parseFloat(document.getElementById('pret-qty').value)||0,
     unitPrice:parseFloat(document.getElementById('pret-unit-price').value)||0,
     total:parseFloat(document.getElementById('pret-total').value)||0,
-    notes:document.getElementById('pret-notes').value.trim()
+    notes:document.getElementById('pret-notes').value.trim(),
+    matLink:(document.getElementById('pret-mat')||{}).value||'',
+    kind:(document.getElementById('pret-kind')||{}).value||'goods'
   };
   if(!obj.supplier){alert('اختر اسم المورد');return;}
   if(!obj.date){alert('حدد تاريخ المرتجع');return;}
@@ -7362,6 +7370,7 @@ function editPurchaseReturn(id){
   openPurchaseReturnModal(); document.getElementById('pret-edit-id').value=r.id;
   document.getElementById('pret-date').value=r.date||''; const sel=document.getElementById('pret-supplier-sel'); if(r.supplier&&![...sel.options].some(o=>o.value===r.supplier)) sel.insertAdjacentHTML('beforeend','<option>'+v24Esc(r.supplier)+'</option>'); sel.value=r.supplier||'';
   document.getElementById('pret-item').value=r.item||''; document.getElementById('pret-qty').value=r.qty||''; document.getElementById('pret-unit-price').value=r.unitPrice||''; document.getElementById('pret-total').value=r.total||''; document.getElementById('pret-notes').value=r.notes||'';
+  const mm=document.getElementById('pret-mat'); const mt=r.matLink||prMatOf(r); if(mt&&![...mm.options].some(o=>o.value===mt)) mm.insertAdjacentHTML('beforeend','<option>'+v24Esc(mt)+'</option>'); mm.value=mt||''; document.getElementById('pret-kind').value=r.kind||'goods';
 }
 function getPurData(){
   const y=document.getElementById('pur-year').value,m=document.getElementById('pur-month').value;
@@ -9322,21 +9331,39 @@ pkRenderSInv=function(){ _pkRenderSInv0.apply(this,arguments); const b=document.
 (function(){
   const _rb=calcRawBalance;
   calcRawBalance=function(n){
-    const r=_rb(n), mode=v24Cfg('rawConsMode','auto'), net=!!v24Cfg('rawNetReturns',false);
+    const r=_rb(n), mode=v24Cfg('rawConsMode','auto'), net=v24Cfg('rawNetReturns',true)!==false;
     const rows=production.filter(p=>prodMatLines(p).some(l=>l.material===n)), drawn=rows.reduce((t,p)=>t+prodMatLines(p).filter(l=>l.material===n).reduce((a,l)=>a+(l.kg>0?l.kg:0),0),0), withDrawn=rows.filter(p=>prodMatLines(p).some(l=>l.material===n&&l.kg>0)).length;
     r.drawnKg=drawn; r.cover=rows.length?withDrawn/rows.length:1; r.rowsN=rows.length;
     let cons=r.consumed, pur=r.purQty;
     if(mode==='actual') cons=drawn;
-    if(net){ const ret=purchaseReturns.filter(x=>String(x.item||'').trim()===String(n).trim()).reduce((t,x)=>t+(Number(x.qty)||0),0); r.retQty=ret; pur=pur-ret; }
+    if(net){ const ret=purchaseReturns.filter(x=>prStockAffects(x)&&prMatOf(x)===String(n).trim()).reduce((t,x)=>t+prStockQty(x),0); r.retQty=ret; pur=pur-ret; }
     if(cons!==r.consumed||pur!==r.purQty){ r.balance+=(pur-r.purQty)-(cons-r.consumed); r.consumed=cons; r.purQty=pur; }
     return r;
   };
   const _ri=renderInventory;
   renderInventory=function(){ _ri.apply(this,arguments); try{ invConsInit(); }catch(e){ console.warn(e); } };
 })();
+// ربط مرتجعات الموردين بالمخزن: المرتجع بيتخصم من رصيد الخامة المرتبط بيها (بالكمية بالكجم). مرتجع «فرق سعر» وبيع الهالك مالهمش أثر على الكمية.
+function prMatOf(r){ if(r.matLink) return String(r.matLink).trim(); const it=String(r.item||'').trim(); try{ return invGetAllMaterials().includes(it)?it:''; }catch(e){ return ''; } }
+function prStockAffects(r){ return !r.wasteSale&&r.kind!=='price'&&(Number(r.qty)||0)>0; }
+function prStockQty(r){ return (r.stockQty!==undefined&&r.stockQty!==null&&r.stockQty!=='')?(Number(r.stockQty)||0):(Number(r.qty)||0); }
+function prLinkRender(){
+  const el=document.getElementById('inv-ret-link'); if(!el) return;
+  const list=purchaseReturns.filter(r=>!r.wasteSale).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id-a.id); if(!list.length){ el.innerHTML=''; return; }
+  const ms=invGetAllMaterials(), w=v24Can('write');
+  const unl=list.filter(r=>prStockAffects(r)&&!prMatOf(r)).length;
+  el.innerHTML=`<div class="v24-card" style="margin-top:10px"><b>🔗 ربط مرتجعات الموردين بالمخزن</b><div style="font-size:12px;color:#666;margin:4px 0 8px">المرتجع بينقّص رصيد الخامة المرتبط بيها بالكمية (كجم). ${unl?`<b style="color:#c62828">${unl} مرتجع غير مربوط بخامة — اختار الخامة وسجّل الكمية بالكجم.</b>`:'كل المرتجعات مربوطة.'}</div><div style="overflow:auto"><table class="v24-table"><thead><tr><th>التاريخ</th><th>المورد</th><th>الصنف</th><th>الكمية المسجلة</th><th>النوع</th><th>الخامة</th><th>الكمية اللي تنقص (كجم)</th><th>الأثر</th><th></th></tr></thead><tbody>${list.map(r=>{ const mt=prMatOf(r), kind=r.kind||'goods'; return `<tr data-id="${r.id}"><td>${v24Esc(r.date)}</td><td>${v24Esc(r.supplier)}</td><td>${v24Esc(r.item||'')}</td><td>${r.qty||0}</td><td><select class="pr-kind" ${w?'':'disabled'} onchange="prLinkSave('${r.id}',this)"><option value="goods" ${kind==='goods'?'selected':''}>بضاعة</option><option value="price" ${kind==='price'?'selected':''}>فرق سعر</option></select></td><td><select class="pr-mat" ${w?'':'disabled'} onchange="prLinkSave('${r.id}',this)"><option value="">—</option>${ms.map(m=>`<option ${m===mt?'selected':''}>${v24Esc(m)}</option>`).join('')}</select></td><td><input class="pr-sq" type="number" step="0.001" style="width:100px" ${w?'':'disabled'} onchange="prLinkSave('${r.id}',this)" value="${prStockQty(r)}"></td><td style="font-size:12px">${prStockAffects(r)&&mt?'<span style="color:#2e7d32">بتنقص '+fmt(prStockQty(r))+' كجم</span>':(prStockAffects(r)?'<span style="color:#c62828">غير مربوط</span>':'—')}</td><td>${w?`<button class="btn" style="padding:2px 8px;font-size:11px" onclick="prLinkSave('${r.id}',this)">حفظ</button>`:''}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+}
+function prLinkSave(id,btn){
+  if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; }
+  const tr=btn.closest('tr'), r=purchaseReturns.find(x=>String(x.id)===String(id)); if(!r){ alert('المرتجع مش موجود — حدّث الصفحة وجرّب تاني'); return; }
+  r.kind=tr.querySelector('.pr-kind').value; r.matLink=tr.querySelector('.pr-mat').value; const q=parseFloat(tr.querySelector('.pr-sq').value); r.stockQty=isFinite(q)?q:undefined;
+  saveAll(); renderInventory(); if(typeof toast==='function') try{ toast('اتحفظ ✓'); }catch(e){}
+}
 function invConsInit(){
+  try{ prLinkRender(); }catch(e){ console.warn(e); }
   const m=document.getElementById('inv-cons-mode'); if(!m) return;
-  m.value=v24Cfg('rawConsMode','auto'); document.getElementById('inv-net-ret').checked=!!v24Cfg('rawNetReturns',false);
+  m.value=v24Cfg('rawConsMode','auto'); document.getElementById('inv-net-ret').checked=v24Cfg('rawNetReturns',true)!==false;
   const rows=production.filter(p=>p.material), w=rows.filter(p=>Number(p.matDrawnKg)>0||(Array.isArray(p.mix)&&p.mix.length)).length, pct=rows.length?Math.round(w/rows.length*100):0;
   const low=invGetAllMaterials().filter(x=>{ const b=calcRawBalance(x); return b.rowsN>0&&b.cover<0.8; });
   document.getElementById('inv-cons-hint').innerHTML='تغطية «الخامة المسحوبة» في سجلات الإنتاج: <b style="color:'+(pct>=90?'#0f7b3a':'#b42318')+'">'+pct+'%</b>'+(low.length?' — ناقصة في: '+low.slice(0,4).map(v24Esc).join('، '):'')+(m.value==='actual'&&pct<90?' ⚠️ الرصيد هيطلع أعلى من الحقيقي لحد ما تسجل المسحوب في كل سجل':'');
