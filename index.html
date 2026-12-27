@@ -8145,7 +8145,7 @@ function v24PasswordProblem(pw,username){
 }
 
 // ---------- الأدوار والصلاحيات ----------
-const V24_ROLE_LABELS={admin:'مدير — كل الصلاحيات',editor:'مُتحكم البيانات',viewer:'مشاهدة فقط',limited:'مُتحكم البيانات'};
+const V24_ROLE_LABELS={admin:'مدير — كل الصلاحيات',editor:'مدير',viewer:'مشاهدة فقط',limited:'مُتحكم البيانات'};
 function v24Can(action){
   const u=currentUser; if(!u) return false;
   if(u.role==='admin') return true;
@@ -8274,7 +8274,7 @@ function v24EnsureUserFormExtras(){
   if(document.getElementById('user-role')) return;
   const checks=document.getElementById('user-groups-checks');
   const wrap=document.createElement('div');
-  wrap.innerHTML=`<div class="form-row"><div class="form-group"><label>الدور</label><select id="user-role"><option value="editor">مُتحكم البيانات</option><option value="viewer">مشاهدة فقط</option><option value="admin">مدير (كل الصلاحيات)</option></select></div>
+  wrap.innerHTML=`<div class="form-row"><div class="form-group"><label>الدور</label><select id="user-role"><option value="editor">مدير (بصفحات تختارها)</option><option value="viewer">مشاهدة فقط</option><option value="admin">مدير (كل الصلاحيات)</option></select></div>
   <div class="form-group" style="display:flex;align-items:flex-end"><label style="display:flex;gap:6px;align-items:center;font-size:12px;cursor:pointer"><input type="checkbox" id="user-candelete"> يسمح بالحذف (مالي/تجاري)</label></div></div>`;
   checks.parentNode.insertBefore(wrap,checks.previousElementSibling);
   document.getElementById('user-password').type='password';
@@ -13222,6 +13222,131 @@ function pmrMachinesCompare(list,year){
   return `<div class="card" style="margin-bottom:20px"><div class="card-header"><h3>🛑 مقارنة ماكينات الحقن — ورديات التشغيل والتوقف (${year})</h3></div><div class="card-body">${bars}${pmrLegend(['prod','partial','maint','prodstop','status','manual','nopro'],null)}<div style="font-size:10px;color:#888;margin-top:4px">الفترة: ${rg.from} إلى ${rg.to} — كل وحدة = وردية (A أو B)</div></div></div>`;
 }
 
+// ===== مرتجعات: فواتير مرتجع مستقلة (التعبئة: مرتجع بيع بأصناف | الحقن: قائمة مرتجعات المشتريات) =====
+Object.assign(V24_EXTRA_KEYS,{pkRet:'pkRet'});
+V24D.pkRet=DB.load('pkRet',[]);
+if(!SYNC_KEYS.includes('pkRet')) SYNC_KEYS.push('pkRet');
+V24_KEY_LABELS.pkRet='فلوباك: فواتير مرتجع';
+function pkRTNextNo(){ let m=0; V24D.pkRet.forEach(p=>{ const n=parseInt(String(p.no||'').replace(/\D/g,''))||0; if(n>m) m=n; }); return 'RT-'+String(m+1).padStart(4,'0'); }
+function pkRTMonthSel(){
+  const ms=new Set([today().slice(0,7)]); V24D.pkRet.forEach(p=>p.date&&ms.add(p.date.slice(0,7))); V24D.pkAcct.filter(a=>a.kind==='return').forEach(a=>a.date&&ms.add(a.date.slice(0,7))); const cur=v24v('pkrt-m')||'all';
+  return `<select id="pkrt-m" onchange="pkRenderRet()" style="padding:6px 10px"><option value="all" ${cur==='all'?'selected':''}>كل الفترة</option>${[...ms].sort().reverse().map(m=>`<option ${m===cur?'selected':''}>${m}</option>`).join('')}</select>`;
+}
+function pkRenderRet(){
+  const f=document.getElementById('pkrt-filter'); if(!f) return;
+  f.innerHTML=pkRTMonthSel(); const m=v24v('pkrt-m')||'all', cf=v24v('pkrt-c')||'';
+  const cs=document.getElementById('pkrt-c'); const custs=pkCustomers();
+  if(cs&&cs.options.length!==custs.length+1) cs.innerHTML='<option value="">كل العملاء</option>'+custs.map(c=>`<option ${c===cf?'selected':''}>${v24Esc(c)}</option>`).join('');
+  const w=v24Can('write'); const add=document.getElementById('pkrt-add'); if(add) add.style.display=w?'':'none';
+  const inv=V24D.pkRet.filter(p=>pkInRange(p,m)&&(!cf||p.customer===cf)).map(p=>({k:'inv',p,date:p.date,id:p.id}));
+  const old=V24D.pkAcct.filter(a=>a.kind==='return'&&!a.retInvId&&pkInRange(a,m)&&(!cf||a.customer===cf)).map(a=>({k:'acct',a,date:a.date,id:a.id}));
+  const list=inv.concat(old).sort((x,y)=>(y.date||'').localeCompare(x.date||'')||y.id-x.id);
+  const tot=inv.reduce((t,x)=>t+pkN(x.p.total),0), tot2=old.reduce((t,x)=>t+pkN(x.a.amount),0);
+  document.getElementById('pkrt-kpis').innerHTML=[['فواتير المرتجع',pkF(inv.length)],['إجمالي المرتجع (فواتير)',pkF(tot)],['حركات مرتجع من الحساب (بدون أصناف)',pkF(old.length)+' / '+pkF(tot2)],['الإجمالي الكلي',pkF(tot+tot2)]].map(x=>`<div class="v24-kpi"><div class="l">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
+  document.getElementById('pkrt-body').innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>رقم</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المخزن</th><th>البيان</th><th></th></tr></thead><tbody>${list.map(x=>{
+    if(x.k==='inv'){ const p=x.p; return `<tr><td>${v24Esc(p.date)}</td><td>${v24Esc(p.no)}</td><td>${v24Esc(p.customer)}</td><td>${p.lines.length}</td><td>${pkF(p.total,2)}</td><td>${p.toStock?'رجع للمخزن':'—'}</td><td style="font-size:12px">${v24Esc(p.note||'')}</td><td style="white-space:nowrap"><button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkRTView(${p.id})">👁</button> <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkRTPrint(${p.id})">🖨</button>${w?` <button class="btn" style="padding:2px 7px;font-size:10px" onclick="pkRTEdit(${p.id})">✏️</button>`:''}${v24Can('delete')?` <button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="pkRTDel(${p.id})">🗑</button>`:''}</td></tr>`; }
+    const a=x.a; return `<tr style="background:#faf8f0"><td>${v24Esc(a.date)}</td><td>${v24Esc(a.ref||'—')}</td><td>${v24Esc(a.customer)}</td><td>—</td><td>${pkF(a.amount,2)}</td><td>—</td><td style="font-size:12px">${v24Esc(a.note||'مرتجع / خصم من حساب العميل')}</td><td style="font-size:11px;color:#888">حركة حساب</td></tr>`; }).join('')||'<tr><td colspan="8" style="text-align:center;color:#888">مفيش مرتجعات</td></tr>'}</tbody></table>`;
+}
+function pkRTForm(r){
+  const items=V24D.pkItems.slice().sort((a,b)=>(a.group||'').localeCompare(b.group||'','ar')||a.name.localeCompare(b.name,'ar'));
+  return `<div class="v24-card"><b>${r.id?'تعديل فاتورة مرتجع':'فاتورة مرتجع بيع جديدة'}</b><input type="hidden" id="pkrt-id" value="${r.id||''}">${pkCustDL()}
+  <datalist id="pkrt-dl">${items.map(i=>`<option value="${v24Esc(i.name)}">`).join('')}</datalist>
+  <div class="form-row"><div class="form-group"><label>التاريخ</label><input type="date" id="pkrt-date" value="${r.date}"></div><div class="form-group" style="flex:2"><label>العميل</label><input id="pkrt-cust" list="pk-cust-dl" value="${v24Esc(r.customer)}" oninput="pkRTCustBal()"><div id="pkrt-custbal" style="font-size:11px;margin-top:3px"></div></div><div class="form-group"><label>رقم المرتجع</label><input id="pkrt-no" value="${v24Esc(r.no)}"></div></div>
+  <div style="overflow:auto"><table class="v24-table" id="pkrt-lines"><thead><tr><th style="min-width:240px">الصنف</th><th>الكمية</th><th>سعر المرتجع</th><th>الإجمالي</th><th></th></tr></thead><tbody>${r.lines.map(l=>pkRTLine(l)).join('')}</tbody></table></div>
+  <button class="btn" style="margin:6px 0" onclick="pkRTAddLine()">➕ صنف</button>
+  <div class="form-row"><div class="form-group"><label>إجمالي المرتجع</label><input id="pkrt-total" readonly value="0"></div><div class="form-group" style="flex:2"><label>ملاحظات / سبب المرتجع</label><input id="pkrt-note" value="${v24Esc(r.note||'')}"></div><div class="form-group"><label><input type="checkbox" id="pkrt-stock" ${r.toStock===false?'':'checked'}> رجّع الأصناف للمخزن</label></div></div>
+  <div style="font-size:12px;color:#666;margin-bottom:6px">المرتجع بيتخصم من حساب العميل (بيقلل اللي عليه) ومفيش حركة خزنة. لو العميل استرد فلوس كاش سجّلها مصروف في الخزنة.</div>
+  <button class="btn btn-primary" onclick="pkSaveRet()">💾 حفظ المرتجع</button> <button class="btn" onclick="document.getElementById('pkrt-form').innerHTML=''">إلغاء</button></div>`;
+}
+function pkRTLine(l){ const it=l.itemId?pkItemById(l.itemId):null; return `<tr><td><input list="pkrt-dl" class="pkrl-item" style="width:100%" value="${v24Esc(it?it.name:'')}" onchange="pkRTLineItem(this)"></td><td><input type="number" min="0" step="0.01" class="pkrl-qty" style="width:90px" value="${l.qty===undefined?'':l.qty}" oninput="pkRTCalc()"></td><td><input type="number" min="0" step="0.01" class="pkrl-price" style="width:100px" value="${l.price===undefined?'':l.price}" oninput="pkRTCalc()"></td><td class="pkrl-tot">0</td><td><button class="btn" style="padding:2px 7px;font-size:10px" onclick="this.closest('tr').remove();pkRTCalc()">✖</button></td></tr>`; }
+function pkRTAddLine(){ document.querySelector('#pkrt-lines tbody').insertAdjacentHTML('beforeend',pkRTLine({})); }
+function pkRTLineItem(inp){
+  const it=V24D.pkItems.find(i=>i.name===inp.value.trim()); if(!it){ pkRTCalc(); return; }
+  const p=inp.closest('tr').querySelector('.pkrl-price'); if(!p.value){ const last=pkSILastPrice(v24v('pkrt-cust').trim(),it.id); if(last!=='') p.value=last; }
+  pkRTCalc();
+}
+function pkRTCalc(){ let t=0; document.querySelectorAll('#pkrt-lines tbody tr').forEach(tr=>{ const lt=pkN(tr.querySelector('.pkrl-qty').value)*pkN(tr.querySelector('.pkrl-price').value); t+=lt; tr.querySelector('.pkrl-tot').textContent=pkF(lt,2); }); const e=document.getElementById('pkrt-total'); if(e) e.value=pkR2(t); }
+function pkRTCustBal(){
+  const c=v24v('pkrt-cust').trim(), el=document.getElementById('pkrt-custbal'); if(!el) return;
+  if(!c||!pkCustomers().includes(c)){ el.innerHTML=c?'<span style="color:#b26a00">عميل جديد</span>':''; return; }
+  let b=0; const eid=parseInt(v24v('pkrt-id'))||0; V24D.pkAcct.filter(a=>a.customer===c&&(!eid||a.retInvId!==eid)).forEach(a=>{ b+=pkDebitOf(a)-pkCreditOf(a); });
+  el.innerHTML=`رصيد العميل الحالي: <b style="color:${b>0?'#b26a00':'#1a7f37'}">${pkF(pkR2(b),2)}</b> ${b>0?'(عليه)':b<0?'(له)':''}`;
+}
+function pkRTNew(){ document.getElementById('pkrt-form').innerHTML=pkRTForm({date:today(),customer:'',no:pkRTNextNo(),lines:[{}],note:''}); pkRTCustBal(); }
+function pkRTEdit(id){ const p=V24D.pkRet.find(x=>x.id===id); if(!p||!v24Can('write')) return; const el=document.getElementById('pkrt-form'); el.innerHTML=pkRTForm(p); pkRTCalc(); pkRTCustBal(); el.scrollIntoView({behavior:'smooth',block:'nearest'}); }
+function pkRTClean(pid){ V24D.pkStock=V24D.pkStock.filter(m=>m.retInvId!==pid); V24D.pkAcct=V24D.pkAcct.filter(a=>a.retInvId!==pid); }
+function pkSaveRet(){
+  if(!v24Can('write')){alert('مفيش صلاحية تعديل');return;}
+  const date=v24v('pkrt-date'), customer=v24v('pkrt-cust').trim(), no=v24v('pkrt-no').trim();
+  if(!date||!customer){alert('التاريخ واسم العميل مطلوبان');return;}
+  if(!no){alert('رقم المرتجع مطلوب');return;}
+  const lines=[]; let bad='';
+  document.querySelectorAll('#pkrt-lines tbody tr').forEach(tr=>{
+    const nm=tr.querySelector('.pkrl-item').value.trim(), qty=pkN(tr.querySelector('.pkrl-qty').value), price=pkN(tr.querySelector('.pkrl-price').value);
+    if(!nm&&!qty&&!price) return; const it=V24D.pkItems.find(i=>i.name===nm);
+    if(!it){ bad='صنف غير موجود في القائمة: '+nm; return; }
+    if(!(qty>0)||price<0){ bad='كمية/سعر غير صحيح للصنف: '+nm; return; }
+    lines.push({itemId:it.id,qty,price});
+  });
+  if(bad){alert(bad);return;} if(!lines.length){alert('أضف صنفًا واحدًا على الأقل');return;}
+  const total=pkR2(lines.reduce((t,l)=>t+l.qty*l.price,0)); if(!(total>0)){alert('إجمالي المرتجع لازم يكون أكبر من صفر');return;}
+  const eid=parseInt(v24v('pkrt-id'))||0, id=eid||pkNextId(V24D.pkRet), oldRec=eid?V24D.pkRet.find(p=>p.id===eid):null;
+  if(V24D.pkRet.some(p=>p.id!==id&&p.no===no)){alert('رقم المرتجع ده مستخدم قبل كده');return;}
+  if(!pkCustomers().includes(customer)&&!confirm('«'+customer+'» مش موجود في حسابات العملاء. تضيفه كعميل جديد؟')) return;
+  const toStock=!!document.getElementById('pkrt-stock').checked;
+  if(eid) pkRTClean(eid);
+  const who=oldRec?(oldRec.createdBy||v24Who()):v24Who(), st=pkAllStats();
+  const names=lines.map(l=>{ const it=pkItemById(l.itemId); return (it?it.name:'؟')+' '+pkNum(l.qty)+'×'+pkNum(l.price); });
+  if(toStock) lines.forEach(l=>{ const s=st[l.itemId]; V24D.pkStock.push({id:pkNextId(V24D.pkStock),date,itemId:l.itemId,type:'in',qty:l.qty,unitCost:s?pkR2(s.avg):0,reason:'مرتجع من عميل',ref:'مرتجع '+no+' — '+customer,retInvId:id,createdBy:who}); });
+  V24D.pkAcct.push({id:pkNextAcctId(),date,customer,kind:'return',amount:total,ref:no,note:'فاتورة مرتجع '+no+' — '+names.join(' + '),retInvId:id,createdBy:who});
+  const rec={id,no,date,customer,lines,total,toStock,note:v24v('pkrt-note').trim(),createdBy:who};
+  const ix=V24D.pkRet.findIndex(p=>p.id===id); if(ix>=0) V24D.pkRet[ix]=rec; else V24D.pkRet.push(rec);
+  DB.save('pkRet',V24D.pkRet); DB.save('pkStock',V24D.pkStock); DB.save('pkAcct',V24D.pkAcct);
+  document.getElementById('pkrt-form').innerHTML=''; pkRenderRet();
+}
+function pkRTDel(id){
+  if(!v24Can('delete')){alert('الحذف للمدير أو بصلاحية حذف');return;}
+  const why=prompt('سبب الحذف (هتتشال حركة حساب العميل وإضافة المخزن المرتبطة بالمرتجع):'); if(!why) return;
+  V24.reason=why; pkRTClean(id); V24D.pkRet=V24D.pkRet.filter(p=>p.id!==id);
+  DB.save('pkRet',V24D.pkRet); DB.save('pkStock',V24D.pkStock); DB.save('pkAcct',V24D.pkAcct); V24.reason=''; pkRenderRet();
+}
+function pkRTRows(p){ return p.lines.map((l,i)=>{ const it=pkItemById(l.itemId); return `<tr><td>${i+1}</td><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join(''); }
+function pkRTView(id){
+  const p=V24D.pkRet.find(x=>x.id===id); if(!p) return; const el=document.getElementById('pkrt-form');
+  el.innerHTML=`<div class="v24-card"><b>مرتجع ${v24Esc(p.no)} — ${v24Esc(p.customer)} — ${v24Esc(p.date)}</b><div style="overflow:auto;margin-top:6px"><table class="v24-table"><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${pkRTRows(p)}</tbody><tfoot><tr><th colspan="4">إجمالي المرتجع</th><th>${pkF(p.total,2)}</th></tr></tfoot></table></div>${p.note?`<div style="font-size:12px;color:#666;margin-top:6px">${v24Esc(p.note)}</div>`:''}<div style="margin-top:8px"><button class="btn" onclick="document.getElementById('pkrt-form').innerHTML=''">إغلاق</button></div></div>`;
+  el.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function pkRTPrint(id){
+  const p=V24D.pkRet.find(x=>x.id===id); if(!p){alert('المرتجع مش موجود');return;}
+  const esc=v24Esc, bal=pkSICustBalance(p.customer);
+  const pw=window.open('','_blank'); if(!pw){alert('المتصفح منع نافذة الطباعة — اسمح بالنوافذ المنبثقة للموقع وجرّب تاني');return;}
+  pw.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>فاتورة مرتجع — ${esc(p.no)}</title><style>
+  @page{size:A4;margin:12mm}*{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;background:#fff;color:#2c2c2a;direction:rtl;font-size:14px;padding:8px}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #a32d2d;padding-bottom:12px;margin-bottom:18px}
+  .co{font-size:24px;font-weight:700;color:#a32d2d}.ttl{font-size:20px;font-weight:700;text-align:left}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;margin-bottom:18px}.meta div{padding:8px 10px;background:#f5f5f0;border-radius:4px}.meta b{color:#666;font-weight:600;margin-left:6px}
+  table{width:100%;border-collapse:collapse;margin-top:6px}th,td{padding:9px;border:1px solid #d3d1c7;text-align:right}th{background:#f5f5f0;font-weight:700}
+  .tot{margin-top:14px}.tot table{width:300px}.tot td{font-weight:700}
+  .notes{margin-top:16px;font-size:13px;color:#555}.sign{display:flex;justify-content:space-between;margin-top:70px;font-size:13px}.sign div{width:40%;border-top:1px solid #888;padding-top:6px;text-align:center}
+  </style></head><body>
+  <div class="head"><div class="co">${esc(PK_INV_COMPANY)}</div><div class="ttl">فاتورة مرتجع بيع<div style="font-size:14px;font-weight:600;color:#666;margin-top:4px">رقم: ${esc(p.no)}</div></div></div>
+  <div class="meta"><div><b>العميل:</b>${esc(p.customer)}</div><div><b>التاريخ:</b>${esc(p.date)}</div></div>
+  <table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${pkRTRows(p)}</tbody></table>
+  <div class="tot"><table><tr><td>إجمالي المرتجع</td><td>${pkF(p.total,2)}</td></tr><tr><td>رصيد حساب العميل بعد المرتجع</td><td>${pkF(bal,2)}</td></tr></table></div>
+  ${p.note?`<div class="notes">ملاحظات: ${esc(p.note)}</div>`:''}
+  <div class="sign"><div>توقيع المستلم</div><div>توقيع المسؤول</div></div>
+  <script>window.print()<\/script></body></html>`);
+  pw.document.close();
+}
+(function(){
+  const _ea=pkEditAcct; pkEditAcct=function(id,back){ const r=V24D.pkAcct.find(x=>x.id===id); if(r&&r.retInvId){ alert('الحركة دي تابعة لفاتورة مرتجع '+(r.ref||'')+' — عدّلها من صفحة «مرتجعات البيع»'); return; } return _ea.apply(this,arguments); };
+  const _da=pkDelAcct; pkDelAcct=function(id,back){ const r=V24D.pkAcct.find(x=>x.id===id); if(r&&r.retInvId){ alert('الحركة دي تابعة لفاتورة مرتجع '+(r.ref||'')+' — احذف المرتجع من صفحة «مرتجعات البيع»'); return; } return _da.apply(this,arguments); };
+})();
+
+// قالب «مدير بصفحات محددة»: تعديل على كل الصفحات ما عدا اللي تشيل علامتها (القائمة بتتحسب وقت الضغط)
+const V24_PARTNER_HIDDEN=['dashboard','mold-contrib','annual-report','production','targets','reports','analytics','archive','scrap','costs','financials','fin-pl-monthly','breakeven','own-reclass','owners','pk-prod','pk-pricing','pk-pl','pk-analysis'];
+V24_PRESETS.partner={label:'👔 مدير (بصفحات تختارها)',role:'editor',canDelete:true,get pages(){ const out=[]; Object.values(GROUP_CONFIG).forEach(g=>g.pages.forEach(p=>{ if(p!=='audit'&&p!=='import'&&!V24_PARTNER_HIDDEN.includes(p)) out.push(p); })); return out; }};
 // ================= v24 — تركيب الصفحات والتهيئة =================
 (function v24Boot(){
   v24InitLast();
@@ -13249,6 +13374,7 @@ function pmrMachinesCompare(list,year){
   v24AddPage('packaging','pk-stock','📦 مخزن الكوفير',pkRenderStock,`<div class="p-content"><div class="v24-warn">مخزن الكوفير مستقل عن مخزون مصنع الحقن. الرصيد = رصيد أول المدة + الإضافات − الصرف (والتقييم بالمتوسط المتحرك).</div><div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap"><select id="pks-g" onchange="pkRenderStock()" style="padding:6px 10px"></select><input id="pks-q" placeholder="🔍 بحث بالاسم" oninput="pkRenderStock()" style="padding:6px 10px"><label style="font-size:12px"><input type="checkbox" id="pks-nz" onchange="pkRenderStock()"> الأصناف برصيد فقط</label><label style="font-size:12px"><input type="checkbox" id="pks-pdf-nz" checked> PDF: الأصناف برصيد فقط</label><button class="btn btn-primary" id="pks-pdf" onclick="pkStockPdf()">📄 حفظ PDF</button><button class="btn btn-primary" id="pks-open" onclick="pkOpeningForm()">📋 رصيد أول المدة</button><button class="btn btn-primary" id="pks-mv" onclick="pkMoveNew()">➕ حركة مخزن</button><button class="btn" id="pks-add" onclick="pkNewItem()">➕ صنف جديد</button><button class="btn" id="pks-sheet" onclick="pkLoadSheetItems()">📥 تحميل أصناف الشيت (92)</button></div><div id="pks-form"></div><div class="v24-kpis" id="pks-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="pks-body"></div></div><div id="pks-card"></div><div id="pks-recent" style="margin-top:10px"></div></div>`);
   v24AddPage('packaging','pk-purch','🧾 فواتير الشراء',pkRenderPurch,`<div class="p-content"><div class="v24-warn">كل فاتورة شراء بتضيف أصنافها للمخزن تلقائيًا، وتسجّل المدفوع كمصروف في خزنة الكوفير (اختياري). المشتريات القديمة اللي اتسددت قبل كده موجودة في الخزنة — متدخلهاش تاني هنا إلا لو عايز تضيف أصنافها للمخزن عن طريق «حركة مخزن» بدل الفاتورة.</div><div style="display:flex;gap:8px;margin-bottom:10px;align-items:center"><span id="pkp-filter"></span><button class="btn btn-primary" id="pkp-add" onclick="pkPurchNew()">➕ فاتورة شراء</button></div><div id="pkp-form"></div><div class="v24-kpis" id="pkp-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="pkp-body"></div></div></div>`);
   v24AddPage('packaging','pk-sinv','🧾 فواتير البيع (أصناف)',pkRenderSInv,`<div class="p-content"><div class="v24-warn">فاتورة بيع باسم العميل وفيها أكتر من صنف: بتسجّل نفسها في حساب العميل (آجل أو نقدي أو دفعة جزئية) وبتصرف الأصناف من مخزن الكوفير تلقائيًا. التعديل أو الحذف من هنا بيصلّح الحساب والمخزن معًا.</div><div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap"><span id="pksi-filter"></span><select id="pksi-c" onchange="pkRenderSInv()" style="padding:6px 10px"><option value="">كل العملاء</option></select><button class="btn btn-primary" id="pksi-add" onclick="pkSINew()">➕ فاتورة بيع</button><button class="btn" id="pksi-fixdup" style="display:none" onclick="pkSIFixDup()">🔢 تصحيح أرقام مكررة</button></div><div id="pksi-form"></div><div class="v24-kpis" id="pksi-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="pksi-body"></div></div></div>`);
+  v24AddPage('packaging','pk-sret','↩️ مرتجعات البيع',pkRenderRet,`<div class="p-content"><div class="v24-warn">فاتورة مرتجع باسم العميل بأصناف وكمية وسعر ورقم مستقل: بتتخصم من حساب العميل وبترجّع الأصناف للمخزن (اختياري). حركات «مرتجع» القديمة اللي في حساب العميل (زي كشف الساحل) بتظهر هنا برضه مظلّلة بدون أصناف.</div><div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap"><span id="pkrt-filter"></span><select id="pkrt-c" onchange="pkRenderRet()" style="padding:6px 10px"><option value="">كل العملاء</option></select><button class="btn btn-primary" id="pkrt-add" onclick="pkRTNew()">➕ فاتورة مرتجع</button></div><div id="pkrt-form"></div><div class="v24-kpis" id="pkrt-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="pkrt-body"></div></div></div>`);
   v24AddPage('packaging','pk-open','📌 أرصدة افتتاحية',pkRenderOpen,`<div class="p-content"><div class="v24-warn">أرصدة أول المدة لكل العملاء والموردين في شاشة واحدة. رصيد العميل بيتسجل كحركة «رصيد سابق» في حسابه، ورصيد المورد بيتسجل كرصيد أول المدة بتاعه (وبيظهر في صفحة حسابات الموردين). التغيير بيتأكد منك قبل ما يتحفظ، وتقدر تضيف عميل أو مورد جديد برصيده.</div><div id="pko-body"></div></div>`);
   v24AddPage('packaging','pk-supstm','🏭 مطابقة كشف مورد',v24RenderSupStm,`<div class="p-content"><div id="ss-body"></div></div>`);
   v24AddPage('packaging','pk-pl','📈 قائمة الأرباح والخسائر',pkRenderPL,`<div class="p-content"><div class="v24-warn" id="pkpl-note"></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><label style="font-size:12px">من <input type="month" id="pkpl-from" onchange="pkRenderPL()"></label><label style="font-size:12px">إلى <input type="month" id="pkpl-to" onchange="pkRenderPL()"></label><select id="pkpl-basis" onchange="pkRenderPL()" style="padding:6px 10px"><option value="accrual">أساس الاستحقاق</option><option value="cash">الأساس النقدي</option></select><button class="btn" onclick="pkPlPrint()">🖨 طباعة</button><button class="btn" onclick="pkPlCsv()">📄 تصدير CSV</button></div><div class="v24-kpis" id="pkpl-kpis"></div><div class="card"><div class="card-body" style="padding:0;overflow:auto" id="pkpl-body"></div></div><div id="pkpl-audit"></div></div>`);
