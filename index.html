@@ -526,6 +526,7 @@ tr:hover td{background:#fafaf8}
     </select>
     <button class="btn" onclick="clearProdDateFilter()">مسح الفلتر</button>
   </div>
+  <div id="prod-multi-panel"></div>
   <div class="cards-row" id="prod-summary-cards"></div>
   <div class="card"><div class="card-body" style="padding:0"><table>
     <thead><tr><th>التاريخ</th><th>الوردية</th><th>الماكينة</th><th>المنتج</th><th>الإنتاج</th><th>الهدف</th><th>الإنجاز</th><th>الهالك</th><th>خامة مسحوبة (كجم)</th><th>هالك (كجم)</th><th>توقف (س)</th><th>الحالة</th><th></th></tr></thead>
@@ -1238,6 +1239,11 @@ tr:hover td{background:#fafaf8}
     </div>
   </div>
   <div class="form-row">
+    <div class="form-group"><label>نسبة وقت المنتج من الوردية (%) <span style="font-size:11px;color:var(--c-muted)">لو في الوردية أكتر من منتج على نفس الماكينة وزّع 100% عليهم، والهدف بيتقسم بنفس النسبة</span></label>
+      <input type="number" id="prod-share" value="100" min="1" max="100" step="1" oninput="updateProdTarget()"></div>
+    <div class="form-group"><div id="prod-share-info" style="font-size:12px;color:#555;padding-top:22px"></div></div>
+  </div>
+  <div class="form-row">
     <div class="form-group"><label>الإنجكشنات</label><input type="number" id="prod-injections" placeholder="0" min="0" oninput="calcWaste()"></div>
     <div class="form-group"><label>الإنتاج الفعلي</label><input type="number" id="prod-actual" placeholder="0" min="0" oninput="calcWaste()"></div>
   </div>
@@ -1279,6 +1285,7 @@ tr:hover td{background:#fafaf8}
   <div class="modal-footer">
     <button class="btn" onclick="closeModal('modal-prod')">إلغاء</button>
     <button class="btn btn-primary" onclick="saveProd()">💾 حفظ</button>
+    <button class="btn" id="prod-next-btn" onclick="saveProdNext()" title="يحفظ المنتج ده ويفتح منتج تاني على نفس الماكينة والوردية والتاريخ">💾➕ حفظ + منتج تاني في نفس الوردية</button>
   </div>
 </div>
 </div>
@@ -3675,6 +3682,8 @@ function openNewProd(){
   document.getElementById('prod-stop-reason-other').value='';
   document.getElementById('prod-stop-reason-other').style.display='none';
   document.getElementById('prod-notes').value='';
+  document.getElementById('prod-share').value=100;
+  const nb=document.getElementById('prod-next-btn'); if(nb) nb.style.display='';
   updateProdTarget();
   openModal('modal-prod');
 }
@@ -3682,11 +3691,67 @@ function updateProdTarget(){
   const m=document.getElementById('prod-machine-input').value;
   const pr=document.getElementById('prod-product-input').value;
   const sh=document.getElementById('prod-shift').value;
-  const t=(TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0;
+  const full=(TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0;
+  const shEl=document.getElementById('prod-share'); let share=shEl?Number(shEl.value):100; if(!(share>0)||share>100) share=100;
+  const t=Math.round(full*share/100);
   document.getElementById('prod-target-input').value=t;
-  document.getElementById('prod-target-display').textContent=t?`(هدف: ${fmt(t)})`:'';
+  document.getElementById('prod-target-display').textContent=t?(share<100?`(هدف الوردية ${fmt(full)} × ${share}% = ${fmt(t)})`:`(هدف: ${fmt(t)})`):'';
+  try{ prodShareInfo(); }catch(e){}
   checkMaterialStockSetup();
 }
+// ===== أكتر من منتج في نفس الوردية على نفس الماكينة: الهدف بيتقسم بنسبة وقت كل منتج =====
+function prodShareInfo(){
+  const el=document.getElementById('prod-share-info'); if(!el) return;
+  const m=document.getElementById('prod-machine-input').value, sh=document.getElementById('prod-shift').value, d=document.getElementById('prod-date-input').value, id=document.getElementById('prod-edit-id').value;
+  const others=production.filter(p=>p.date===d&&p.machine===m&&p.shift===sh&&String(p.id)!==String(id));
+  if(!others.length){ el.innerHTML=''; return; }
+  const cur=Number(document.getElementById('prod-share').value)||100, tot=others.reduce((t,p)=>t+(p.share||100),0)+cur;
+  el.innerHTML='منتجات تانية في نفس الوردية: '+others.map(p=>v24Esc(p.product)+' ('+(p.share||100)+'%)').join('، ')+`<br><b style="color:${tot===100?'#2e7d32':'#c62828'}">مجموع النسب: ${tot}%</b>`;
+}
+function prodSameShiftShare(d,m,sh){ return production.filter(p=>p.date===d&&p.machine===m&&p.shift===sh).reduce((t,p)=>t+(p.share||100),0); }
+function saveProdNext(){
+  const d=document.getElementById('prod-date-input').value, sh=document.getElementById('prod-shift').value, m=document.getElementById('prod-machine-input').value, tech=document.getElementById('prod-tech').value;
+  const shEl=document.getElementById('prod-share');
+  if((Number(shEl.value)||100)>=100){ const v=prompt('كام % من وقت الوردية للمنتج ده؟ (الباقي هتوزعه على المنتج التاني)','50'); if(v===null) return; const n=Number(v); if(!(n>0&&n<100)){ alert('اكتب نسبة بين 1 و99'); return; } shEl.value=n; updateProdTarget(); }
+  const n0=production.length; saveProd();
+  if(production.length<=n0) return;
+  const left=Math.max(0,100-prodSameShiftShare(d,m,sh));
+  openNewProd();
+  document.getElementById('prod-date-input').value=d; document.getElementById('prod-shift').value=sh; document.getElementById('prod-machine-input').value=m; document.getElementById('prod-tech').value=tech;
+  document.getElementById('prod-share').value=left||100; updateProdTarget();
+}
+function prodMultiGroups(){
+  const g={}; production.forEach(p=>{ if(!p.date||!p.machine||!p.shift) return; (g[p.date+'|'+p.machine+'|'+p.shift]=g[p.date+'|'+p.machine+'|'+p.shift]||[]).push(p); });
+  return Object.entries(g).filter(([k,v])=>v.length>1).map(([k,v])=>{
+    const full=v.map(p=>p.fullTarget||p.target||(TARGETS[p.machine]&&TARGETS[p.machine][p.shift]&&TARGETS[p.machine][p.shift][p.product])||0); // الهدف المحفوظ وقت التسجيل هو الهدف الكامل للوردية
+    const t=v.map((p,i)=>full[i]>0?(p.actual||0)/full[i]:0), T=t.reduce((a,b)=>a+b,0);
+    let sh=v.map((p,i)=>T>0?Math.round(t[i]/T*100):Math.round(100/v.length)); const diff=100-sh.reduce((a,b)=>a+b,0); sh[sh.indexOf(Math.max(...sh))]+=diff;
+    const done=v.every(p=>p.share>0&&p.share<100);
+    return {key:k,recs:v,full,sh,done,locked:v.some(p=>isMonthLocked(p.date)),oldT:v.reduce((a,p)=>a+(p.target||0),0),newT:v.reduce((a,p,i)=>a+Math.round(full[i]*sh[i]/100),0)};
+  }).sort((a,b)=>b.key.localeCompare(a.key));
+}
+function prodMultiRender(){
+  const el=document.getElementById('prod-multi-panel'); if(!el) return;
+  const gs=prodMultiGroups().filter(x=>!x.done); const log=v24Cfg('prodShareLog',null);
+  if(!gs.length&&!log){ el.innerHTML=''; return; }
+  const ok=gs.filter(x=>!x.locked);
+  el.innerHTML=`<div class="v24-card" style="margin-bottom:12px"><b>⚖️ ورديات فيها أكتر من منتج على نفس الماكينة (${gs.length})</b>${gs.length?`<div style="font-size:12px;color:#666;margin:4px 0 8px">كل منتج فيها متسجل بالهدف الكامل للوردية، فهدف الوردية بيتحسب أكتر من مرة وبيقلل نسبة الإنجاز. الاقتراح: تقسيم الهدف على المنتجات بنسبة وقت كل منتج (إنتاجه ÷ هدفه الكامل). النسب قابلة للتعديل من تعديل السجل.</div><div style="overflow:auto;max-height:260px"><table class="v24-table"><thead><tr><th>التاريخ</th><th>الماكينة</th><th>وردية</th><th>المنتجات (الإنتاج → النسبة)</th><th>الهدف الحالي</th><th>الهدف بعد التقسيم</th></tr></thead><tbody>${gs.map(x=>`<tr${x.locked?' style="opacity:.55"':''}><td>${v24Esc(x.recs[0].date)}</td><td>${v24Esc(x.recs[0].machine)}</td><td>${x.recs[0].shift}</td><td style="font-size:12px">${x.recs.map((p,i)=>v24Esc(p.product)+': '+fmt(p.actual||0)+' ← '+x.sh[i]+'%').join('<br>')}</td><td>${fmt(x.oldT)}</td><td><b>${fmt(x.newT)}</b>${x.locked?' <span style="font-size:10px">(شهر مقفول)</span>':''}</td></tr>`).join('')}</tbody></table></div>
+  ${v24Can('write')&&ok.length?`<div style="margin-top:8px"><button class="btn btn-primary" onclick="prodMultiApply()">✅ تطبيق التقسيم على ${ok.length} وردية</button></div>`:''}`:''}${log?`<div style="margin-top:8px;font-size:12px">آخر تطبيق: ${v24Esc(log.at)} — ${log.rows.length} سجل. <button class="btn" style="padding:2px 8px;font-size:11px" onclick="prodMultiUndo()">↩️ تراجع</button></div>`:''}</div>`;
+}
+function prodMultiApply(){
+  if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; }
+  const gs=prodMultiGroups().filter(x=>!x.done&&!x.locked); if(!gs.length) return;
+  if(!confirm('هيتم تقسيم هدف '+gs.length+' وردية على منتجاتها (والشهور المقفولة بتتخطى). تكمل؟')) return;
+  const rows=[]; gs.forEach(x=>x.recs.forEach((p,i)=>{ rows.push({id:p.id,target:p.target,share:p.share,fullTarget:p.fullTarget}); p.fullTarget=x.full[i]; p.share=x.sh[i]; p.target=Math.round(x.full[i]*x.sh[i]/100); }));
+  v24SetCfg('prodShareLog',{at:new Date().toISOString().slice(0,16).replace('T',' '),rows}); saveAll(); renderProduction();
+}
+function prodMultiUndo(){
+  const log=v24Cfg('prodShareLog',null); if(!log||!confirm('هيرجّع أهداف '+log.rows.length+' سجل زي ما كانت. تكمل؟')) return;
+  log.rows.forEach(r=>{ const p=production.find(x=>x.id===r.id); if(!p) return; p.target=r.target; if(r.share===undefined) delete p.share; else p.share=r.share; if(r.fullTarget===undefined) delete p.fullTarget; else p.fullTarget=r.fullTarget; });
+  v24SetCfg('prodShareLog',null); saveAll(); renderProduction();
+}
+const _renderProduction0=renderProduction;
+renderProduction=function(){ _renderProduction0.apply(this,arguments); try{ prodMultiRender(); }catch(e){ console.warn(e); } };
 function toggleStopReasonOther(){
   const sel=document.getElementById('prod-stop-reason-select');
   const other=document.getElementById('prod-stop-reason-other');
@@ -3773,6 +3838,7 @@ function editProd(id){
   document.getElementById('prod-injections').value=p.injections||'';
   document.getElementById('prod-actual').value=p.actual||'';
   document.getElementById('prod-target-input').value=p.target||'';
+  document.getElementById('prod-share').value=p.share||100; const nb=document.getElementById('prod-next-btn'); if(nb) nb.style.display='none';
   document.getElementById('prod-waste').value=p.waste||'';
   // recalc waste when editing if injections exist, else keep stored
   if(p.injections) calcWaste();
@@ -3796,6 +3862,7 @@ function editProd(id){
   // مهم: ما بنعيد حساب الهدف هنا — بنفضل نعرض الهدف المحفوظ وقت تسجيل السجل نفسه.
   // لو غيّرت الماكينة/المنتج/الوردية بعد كده، هيتحدّث تلقائياً (onchange="updateProdTarget()" على الحقول دي).
   document.getElementById('prod-target-display').textContent=p.target?`(هدف وقت التسجيل: ${fmt(p.target)})`:'';
+  try{ prodShareInfo(); }catch(e){}
   openModal('modal-prod');
 }
 function calcWaste(){
@@ -3827,9 +3894,17 @@ function saveProd(){
   }
   const stopReasonSel=document.getElementById('prod-stop-reason-select').value;
   const stopReason=stopReasonSel==='أخرى'?(document.getElementById('prod-stop-reason-other').value.trim()||'أخرى'):stopReasonSel;
-  const target=Number(document.getElementById('prod-target-input').value)||(TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0;
+  const target=Number(document.getElementById('prod-target-input').value)||Math.round(((TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0)*(Number(document.getElementById('prod-share').value)||100)/100)||0;
+  let share=Number(document.getElementById('prod-share').value)||100; if(share<=0||share>100) share=100;
+  const fullTarget=(TARGETS[m]&&TARGETS[m][sh]&&TARGETS[m][sh][pr])||0;
+  const sameShift=production.filter(p=>p.date===dateVal&&p.machine===m&&p.shift===sh&&String(p.id)!==String(id));
+  if(sameShift.length||share<100){
+    const tot=sameShift.reduce((t,p)=>t+(p.share||100),0)+share;
+    if(tot!==100&&!confirm(`⚠️ مجموع نسب الوقت للمنتجات على ${m} في ${dateVal} وردية ${sh} = ${tot}% (المفروض 100%).\n${tot>100?'الهدف هيطلع أكبر من هدف الوردية.':'الهدف هيطلع أقل من هدف الوردية.'}\n\nتكمل الحفظ؟`)) return;
+  }
   const techId=Number(document.getElementById('prod-tech').value)||null;
   const obj={date:dateVal,shift:sh,machine:m,product:pr,material:document.getElementById('prod-material').value,injections:Number(document.getElementById('prod-injections').value)||0,actual:Number(document.getElementById('prod-actual').value)||0,target,waste:Number(document.getElementById('prod-waste').value)||0,downtime:Number(document.getElementById('prod-downtime').value)||0,matDrawnKg:Number(document.getElementById('prod-mat-drawn').value)||0,wasteKg:Number(document.getElementById('prod-waste-kg').value)||0,stopReason,techId,tech:getTechName({techId}),notes:document.getElementById('prod-notes').value};
+  obj.share=share; obj.fullTarget=fullTarget;
   const mxr=prodMixCollect(obj.material,obj.matDrawnKg); if(mxr.err){ alert('⚠️ '+mxr.err); return; }
   obj.mix=mxr.mix; obj.pigment=mxr.pigment; if(mxr.mix) obj.matDrawnKg=mxr.drawn;
   if(id){const i=production.findIndex(p=>p.id==id);production[i]={...production[i],...obj}}else{obj.id=nextId.prod++;production.push(obj)}
