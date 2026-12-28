@@ -1418,7 +1418,12 @@ tr:hover td{background:#fafaf8}
   <div class="form-row">
     <div class="form-group"><label>الكمية (وحدة)</label><input type="number" id="sal-qty" min="0" step="1" placeholder="0" oninput="calcSalTotal()"></div>
     <div class="form-group"><label>سعر الوحدة (ج.م)</label><input type="number" id="sal-unit-price" min="0" step="0.01" placeholder="0" oninput="calcSalTotal()"></div>
-    <div class="form-group"><label>الإجمالي (ج.م)</label><input type="number" id="sal-total" min="0" step="0.01" placeholder="0" oninput="calcSalUnitPrice()"></div>
+    <div class="form-group"><label>الإجمالي بعد الخصم (ج.م)</label><input type="number" id="sal-total" min="0" step="0.01" placeholder="0" oninput="calcSalUnitPrice()"></div>
+  </div>
+  <div class="form-row">
+    <div class="form-group"><label>الخصم</label><div style="display:flex;gap:4px"><select id="sal-disc-type" onchange="calcSalTotal()" style="width:90px"><option value="amt">ج.م</option><option value="pct">%</option></select><input type="number" id="sal-disc-val" min="0" step="0.01" placeholder="0" oninput="calcSalTotal()"></div></div>
+    <div class="form-group"><label>الإجمالي قبل الخصم</label><input id="sal-gross" readonly style="background:#f5f5f0" placeholder="0"></div>
+    <div class="form-group"><label>قيمة الخصم (ج.م)</label><input id="sal-disc-amt" readonly style="background:#f5f5f0" placeholder="0"></div>
   </div>
   <div class="form-row">
     <div class="form-group"><label>طريقة الدفع</label>
@@ -7730,6 +7735,7 @@ function openSaleModal(id){
     document.getElementById('sal-qty').value=s.qty||'';
     document.getElementById('sal-unit-price').value=s.unitPrice||'';
     document.getElementById('sal-total').value=s.total||'';
+    document.getElementById('sal-disc-type').value=s.discType||'amt'; document.getElementById('sal-disc-val').value=s.discVal||''; salDiscShow();
     document.getElementById('sal-payment').value=s.payment||'كاش';
     document.getElementById('sal-status').value=s.status||'محصّل';
     document.getElementById('sal-handling').value=s.handling||'';
@@ -7743,6 +7749,7 @@ function openSaleModal(id){
     document.getElementById('sal-qty').value='';
     document.getElementById('sal-unit-price').value='';
     document.getElementById('sal-total').value='';
+    document.getElementById('sal-disc-type').value='amt'; document.getElementById('sal-disc-val').value=''; salDiscShow();
     document.getElementById('sal-payment').value='كاش';
     document.getElementById('sal-status').value='محصّل';
     document.getElementById('sal-handling').value='';
@@ -7814,23 +7821,38 @@ function printSaleInvoice(id){
     </div>
     <table>
       <thead><tr><th style="width:40px">م</th><th>الصنف</th><th>الكمية</th><th>سعر الوحدة (ج.م)</th><th>الإجمالي (ج.م)</th></tr></thead>
-      <tbody><tr><td>1</td><td>${esc(sl.product||'—')}</td><td>${esc(sl.qty||0)}</td><td>${fmt(sl.unitPrice||0)}</td><td>${fmt(sl.total||0)}</td></tr></tbody>
+      <tbody><tr><td>1</td><td>${esc(sl.product||'—')}</td><td>${esc(sl.qty||0)}</td><td>${fmt(sl.unitPrice||0)}</td><td>${fmt(sl.discount>0?(sl.gross||sl.total+sl.discount):(sl.total||0))}</td></tr></tbody>
     </table>
-    <div class="tot"><div><span>الإجمالي</span><span>${fmt(sl.total||0)} ج.م</span></div></div>
+    ${sl.discount>0?`<div class="tot" style="margin-top:8px"><div style="font-size:14px;font-weight:600;border-width:1px"><span>الخصم${sl.discType==='pct'?' ('+esc(sl.discVal)+'%)':''}</span><span>- ${fmt(sl.discount)} ج.م</span></div></div>`:''}
+    <div class="tot"><div><span>${sl.discount>0?'الإجمالي بعد الخصم':'الإجمالي'}</span><span>${fmt(sl.total||0)} ج.م</span></div></div>
     ${sl.notes?`<div class="notes"><b>ملاحظات:</b> ${esc(sl.notes)}</div>`:''}
     <div class="sign"><div>توقيع المستلم</div><div>توقيع المسؤول</div></div>
   </body></html>`);
   pw.document.close();pw.focus();setTimeout(()=>{pw.print();pw.close();},400);
 }
+// الخصم: type 'amt' مبلغ | 'pct' نسبة % من الإجمالي قبل الخصم
+function discAmt(gross,type,val){ const g=Number(gross)||0, v=Number(val)||0; if(!(v>0)) return 0; const d=type==='pct'?g*Math.min(v,100)/100:v; return Math.round(Math.min(d,g)*100)/100; }
 function calcSalTotal(){
   const qty=parseFloat(document.getElementById('sal-qty').value)||0;
   const up=parseFloat(document.getElementById('sal-unit-price').value)||0;
-  if(qty&&up)document.getElementById('sal-total').value=(qty*up).toFixed(2);
+  if(qty&&up){
+    const gross=qty*up, d=discAmt(gross,document.getElementById('sal-disc-type').value,document.getElementById('sal-disc-val').value);
+    document.getElementById('sal-total').value=(gross-d).toFixed(2);
+  }
+  salDiscShow();
+}
+function salDiscShow(){
+  const qty=parseFloat(document.getElementById('sal-qty').value)||0, up=parseFloat(document.getElementById('sal-unit-price').value)||0;
+  const gross=qty*up, d=discAmt(gross,document.getElementById('sal-disc-type').value,document.getElementById('sal-disc-val').value);
+  document.getElementById('sal-gross').value=gross?gross.toFixed(2):''; document.getElementById('sal-disc-amt').value=d?d.toFixed(2):'';
 }
 function calcSalUnitPrice(){
   const qty=parseFloat(document.getElementById('sal-qty').value)||0;
   const tot=parseFloat(document.getElementById('sal-total').value)||0;
-  if(qty&&tot)document.getElementById('sal-unit-price').value=(tot/qty).toFixed(2);
+  const dt=document.getElementById('sal-disc-type').value, dv=parseFloat(document.getElementById('sal-disc-val').value)||0;
+  const gross=dv>0?(dt==='pct'&&dv<100?tot/(1-dv/100):tot+dv):tot;
+  if(qty&&tot)document.getElementById('sal-unit-price').value=(gross/qty).toFixed(2);
+  salDiscShow();
 }
 function saveSale(printAfter){
   const id=document.getElementById('sal-edit-id').value;
@@ -7842,6 +7864,7 @@ function saveSale(printAfter){
     qty:parseFloat(document.getElementById('sal-qty').value)||0,
     unitPrice:parseFloat(document.getElementById('sal-unit-price').value)||0,
     total:parseFloat(document.getElementById('sal-total').value)||0,
+    discType:document.getElementById('sal-disc-type').value, discVal:parseFloat(document.getElementById('sal-disc-val').value)||0,
     payment:document.getElementById('sal-payment').value,
     status:document.getElementById('sal-status').value,
     handling:parseFloat(document.getElementById('sal-handling').value)||0,
@@ -7850,6 +7873,7 @@ function saveSale(printAfter){
   };
   if(!obj.date){alert('لازم تحدد التاريخ');return}
   if(!obj.total){alert('لازم تحدد إجمالي الفاتورة');return}
+  { const g0=obj.qty*obj.unitPrice; obj.discount=obj.discVal>0?discAmt(g0,obj.discType,obj.discVal):0; if(obj.discount>0){ obj.gross=Math.round(g0*100)/100; } else { obj.discount=0; obj.gross=0; obj.discVal=0; } }
   let saleId;
   if(id){saleId=Number(id);const i=sales.findIndex(s=>s.id==id);sales[i]={...sales[i],...obj}}
   else{saleId=nextId.sal++;obj.id=saleId;sales.push(obj)}
@@ -7869,6 +7893,7 @@ function buildSaleInvoiceHtml(s){
     ${row('المنتج',s.product||'—')}
     ${row('الكمية',s.qty||0)}
     ${row('سعر الوحدة',fmt(s.unitPrice||0)+' ج.م')}
+    ${s.discount>0?row('الخصم'+(s.discType==='pct'?' ('+s.discVal+'%)':''),'- '+fmt(s.discount)+' ج.م'):''}
     ${row('الإجمالي',`<b style="font-size:14px;color:#185FA5">${fmt(s.total||0)} ج.م</b>`)}
     ${row('طريقة الدفع',s.payment||'—')}
     ${row('حالة التحصيل',s.status||'—')}
@@ -12302,7 +12327,7 @@ function pkSIForm(r){
   <div class="form-row"><div class="form-group"><label>التاريخ</label><input type="date" id="pksi-date" value="${r.date}"></div><div class="form-group" style="flex:2"><label>العميل</label><input id="pksi-cust" list="pk-cust-dl" value="${v24Esc(r.customer)}" oninput="pkSICustBal()"><div id="pksi-custbal" style="font-size:11px;margin-top:3px"></div></div><div class="form-group"><label>رقم الفاتورة (تلقائي متسلسل)</label><input id="pksi-no" value="${v24Esc(r.no)}" readonly style="background:#f3f3ef;cursor:not-allowed" title="الترقيم تلقائي ومتسلسل"></div></div>
   <div style="overflow:auto"><table class="v24-table" id="pksi-lines"><thead><tr><th style="min-width:240px">الصنف</th><th>المتاح بالمخزن</th><th>الكمية</th><th>سعر البيع</th><th>الإجمالي</th><th></th></tr></thead><tbody>${r.lines.map(l=>pkSILine(l)).join('')}</tbody></table></div>
   <button class="btn" style="margin:6px 0" onclick="pkSIAddLine()">➕ صنف</button>
-  <div class="form-row"><div class="form-group"><label>طريقة الدفع</label><select id="pksi-mode" onchange="pkSIMode()"><option value="credit" ${mode==='credit'?'selected':''}>آجل</option><option value="cash" ${mode==='cash'?'selected':''}>كاش (مدفوع بالكامل)</option><option value="partial" ${mode==='partial'?'selected':''}>محصّل جزئي</option></select></div><div class="form-group"><label>إجمالي الفاتورة</label><input id="pksi-total" readonly value="0"></div><div class="form-group"><label>المحصّل</label><input id="pksi-paid" type="number" min="0" step="0.01" value="${r.paid===undefined||r.paid===0?'':r.paid}" oninput="pkSICalc()"></div><div class="form-group"><label>المتبقي (آجل)</label><input id="pksi-rem" readonly value="0"></div></div>
+  <div class="form-row"><div class="form-group"><label>طريقة الدفع</label><select id="pksi-mode" onchange="pkSIMode()"><option value="credit" ${mode==='credit'?'selected':''}>آجل</option><option value="cash" ${mode==='cash'?'selected':''}>كاش (مدفوع بالكامل)</option><option value="partial" ${mode==='partial'?'selected':''}>محصّل جزئي</option></select></div><div class="form-group"><label>الخصم</label><div style="display:flex;gap:4px"><select id="pksi-dtype" onchange="pkSICalc()" style="width:80px"><option value="amt" ${r.discType!=='pct'?'selected':''}>ج.م</option><option value="pct" ${r.discType==='pct'?'selected':''}>%</option></select><input id="pksi-dval" type="number" min="0" step="0.01" value="${r.discVal||''}" oninput="pkSICalc()"></div></div><div class="form-group"><label>قبل الخصم</label><input id="pksi-sub" readonly value="0"></div><div class="form-group"><label>إجمالي الفاتورة (بعد الخصم)</label><input id="pksi-total" readonly value="0"></div><div class="form-group"><label>المحصّل</label><input id="pksi-paid" type="number" min="0" step="0.01" value="${r.paid===undefined||r.paid===0?'':r.paid}" oninput="pkSICalc()"></div><div class="form-group"><label>المتبقي (آجل)</label><input id="pksi-rem" readonly value="0"></div></div>
   <div class="form-row"><div class="form-group"><label>الخزنة / الحساب اللي استلم المحصّل (بيتفعّل مع الكاش أو المحصّل الجزئي)</label><select id="pksi-account"><option value="">اختر الخزنة...</option>${accs.map(a=>`<option value="${v24Esc(a)}" ${a===r.account?'selected':''}>${v24Esc(a)}</option>`).join('')}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pksi-note" value="${v24Esc(r.note||'')}"></div></div>
   <button class="btn btn-primary" onclick="pkSaveSInv()">💾 حفظ الفاتورة</button> <button class="btn" onclick="document.getElementById('pksi-form').innerHTML=''">إلغاء</button></div>`;
 }
@@ -12335,7 +12360,8 @@ function pkSICalc(){
     const it=V24D.pkItems.find(i=>i.name===nm), bc=tr.querySelector('.pksl-bal');
     if(it&&st[it.id]){ const av=st[it.id].qty+(old[it.id]||0); bc.textContent=pkF(av,2); bc.style.color=(q>av+0.0001)?'var(--c-danger)':'#1a7f37'; } else { bc.textContent='—'; bc.style.color='#666'; }
   });
-  t=pkR2(t); const tEl=document.getElementById('pksi-total'); if(!tEl) return; tEl.value=t;
+  t=pkR2(t); const tEl=document.getElementById('pksi-total'); if(!tEl) return;
+  const dsc=discAmt(t,v24v('pksi-dtype'),v24v('pksi-dval')); const subEl=document.getElementById('pksi-sub'); if(subEl) subEl.value=t; t=pkR2(t-dsc); tEl.value=t;
   if(v24v('pksi-mode')==='cash') document.getElementById('pksi-paid').value=t;
   document.getElementById('pksi-rem').value=pkR2(t-pkN(v24v('pksi-paid')));
 }
@@ -12362,7 +12388,9 @@ function pkSaveSInv(){
     lines.push({itemId:it.id,qty,price});
   });
   if(bad){alert(bad);return;} if(!lines.length){alert('أضف صنفًا واحدًا على الأقل');return;}
-  const mode=v24v('pksi-mode')||'credit', total=pkR2(lines.reduce((t,l)=>t+l.qty*l.price,0)), account=v24v('pksi-account');
+  const subtotal=pkR2(lines.reduce((t,l)=>t+l.qty*l.price,0)), discType=v24v('pksi-dtype')==='pct'?'pct':'amt', discVal=pkN(v24v('pksi-dval')), discount=discAmt(subtotal,discType,discVal);
+  if(discVal>0&&discount>=subtotal-0.005){alert('الخصم لازم يكون أقل من إجمالي الفاتورة');return;}
+  const mode=v24v('pksi-mode')||'credit', total=pkR2(subtotal-discount), account=v24v('pksi-account');
   const paid=mode==='cash'?total:(mode==='partial'?pkR2(pkN(v24v('pksi-paid'))):0);
   if(!(total>0)){alert('إجمالي الفاتورة لازم يكون أكبر من صفر');return;}
   if(mode==='partial'&&!(paid>0&&paid<total-0.005)){alert('في «محصّل جزئي» المبلغ المحصّل لازم يكون أكبر من صفر وأقل من إجمالي الفاتورة');return;}
@@ -12381,7 +12409,7 @@ function pkSaveSInv(){
   if(short.length&&!confirm('رصيد المخزن أقل من الكمية في:\n'+short.join('\n')+'\n\nالفاتورة هتتسجل والرصيد هيبقى سالب لحد ما تسجّل إنتاج أو جرد. تكمل؟')) return;
   if(eid) pkSIClean(eid);
   const who=oldRec?(oldRec.createdBy||v24Who()):v24Who();
-  const rec={id,no,date,customer,lines,total,paid,payMode:mode,account:paid>0?account:'',note:v24v('pksi-note').trim(),createdBy:who};
+  const rec={id,no,date,customer,lines,total,paid,payMode:mode,...(discount>0?{subtotal,discType,discVal,discount}:{}),account:paid>0?account:'',note:v24v('pksi-note').trim(),createdBy:who};
   const names=lines.map(l=>{ const it=pkItemById(l.itemId); return (it?it.name:'؟')+' '+pkNum(l.qty)+'×'+pkNum(l.price); });
   const note0='فاتورة بيع '+no+' — '+names.join(' + ');
   lines.forEach(l=>{ V24D.pkStock.push({id:pkNextId(V24D.pkStock),date,itemId:l.itemId,type:'out',qty:l.qty,reason:'بيع / تسليم عميل',ref:'فاتورة بيع '+no+' — '+customer,saleInvId:id,createdBy:who}); });
@@ -12406,7 +12434,7 @@ function pkSIView(id){
   const p=V24D.pkSInv.find(x=>String(x.id)===String(id)); if(!p) return;
   const rows=p.lines.map((l,i)=>{ const it=pkItemById(l.itemId); return `<tr><td>${i+1}</td><td>${v24Esc(it?it.name:'؟')}</td><td>${pkF(l.qty,2)}</td><td>${pkF(l.price,2)}</td><td>${pkF(l.qty*l.price,2)}</td></tr>`; }).join('');
   const el=document.getElementById('pksi-form'); const rem=pkR2(pkN(p.total)-pkN(p.paid));
-  el.innerHTML=`<div class="v24-card"><b>فاتورة ${v24Esc(p.no)} — ${v24Esc(p.customer)} — ${v24Esc(p.date)}</b><div style="overflow:auto;margin-top:6px"><table class="v24-table"><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="4">الإجمالي</th><th>${pkF(p.total,2)}</th></tr><tr><th colspan="4">طريقة الدفع</th><th>${({credit:'آجل',cash:'كاش',partial:'محصّل جزئي'})[p.payMode||(pkN(p.paid)>=pkN(p.total)-0.005?'cash':(pkN(p.paid)>0?'partial':'credit'))]}</th></tr><tr><th colspan="4">المدفوع${p.account?' ('+v24Esc(p.account)+')':''}</th><th>${pkF(p.paid,2)}</th></tr><tr><th colspan="4">المتبقي</th><th>${pkF(rem,2)}</th></tr></tfoot></table></div>${p.note?`<div style="font-size:12px;color:#666;margin-top:6px">${v24Esc(p.note)}</div>`:''}<div style="margin-top:8px"><button class="btn btn-primary" onclick="pkSIPrint(${p.id})">🖨 طباعة</button> <button class="btn" onclick="document.getElementById('pksi-form').innerHTML=''">إغلاق</button></div></div>`;
+  el.innerHTML=`<div class="v24-card"><b>فاتورة ${v24Esc(p.no)} — ${v24Esc(p.customer)} — ${v24Esc(p.date)}</b><div style="overflow:auto;margin-top:6px"><table class="v24-table"><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody><tfoot>${p.discount>0?`<tr><th colspan="4">قبل الخصم</th><th>${pkF(p.subtotal,2)}</th></tr><tr><th colspan="4">الخصم${p.discType==='pct'?' ('+p.discVal+'%)':''}</th><th>- ${pkF(p.discount,2)}</th></tr>`:''}<tr><th colspan="4">الإجمالي</th><th>${pkF(p.total,2)}</th></tr><tr><th colspan="4">طريقة الدفع</th><th>${({credit:'آجل',cash:'كاش',partial:'محصّل جزئي'})[p.payMode||(pkN(p.paid)>=pkN(p.total)-0.005?'cash':(pkN(p.paid)>0?'partial':'credit'))]}</th></tr><tr><th colspan="4">المدفوع${p.account?' ('+v24Esc(p.account)+')':''}</th><th>${pkF(p.paid,2)}</th></tr><tr><th colspan="4">المتبقي</th><th>${pkF(rem,2)}</th></tr></tfoot></table></div>${p.note?`<div style="font-size:12px;color:#666;margin-top:6px">${v24Esc(p.note)}</div>`:''}<div style="margin-top:8px"><button class="btn btn-primary" onclick="pkSIPrint(${p.id})">🖨 طباعة</button> <button class="btn" onclick="document.getElementById('pksi-form').innerHTML=''">إغلاق</button></div></div>`;
   el.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function pkSIPrint(id){
@@ -12427,7 +12455,7 @@ function pkSIPrint(id){
   <div class="head"><div class="co">${esc(PK_INV_COMPANY)}</div><div class="ttl">فاتورة بيع<div style="font-size:14px;font-weight:600;color:#666;margin-top:4px">رقم: ${esc(p.no)}</div></div></div>
   <div class="meta"><div><b>العميل:</b>${esc(p.customer)}</div><div><b>التاريخ:</b>${esc(p.date)}</div></div>
   <table><thead><tr><th>#</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>
-  <div class="tot"><table><tr><td>إجمالي الفاتورة</td><td>${pkF(p.total,2)}</td></tr><tr><td>المدفوع</td><td>${pkF(p.paid,2)}</td></tr><tr><td>المتبقي على الفاتورة</td><td>${pkF(rem,2)}</td></tr><tr><td>رصيد حساب العميل الحالي</td><td>${pkF(bal,2)}</td></tr></table></div>
+  <div class="tot"><table>${p.discount>0?`<tr><td>الإجمالي قبل الخصم</td><td>${pkF(p.subtotal,2)}</td></tr><tr><td>الخصم${p.discType==='pct'?' ('+p.discVal+'%)':''}</td><td>- ${pkF(p.discount,2)}</td></tr>`:''}<tr><td>${p.discount>0?'الإجمالي بعد الخصم':'إجمالي الفاتورة'}</td><td>${pkF(p.total,2)}</td></tr><tr><td>المدفوع</td><td>${pkF(p.paid,2)}</td></tr><tr><td>المتبقي على الفاتورة</td><td>${pkF(rem,2)}</td></tr><tr><td>رصيد حساب العميل الحالي</td><td>${pkF(bal,2)}</td></tr></table></div>
   ${p.note?`<div class="notes">ملاحظات: ${esc(p.note)}</div>`:''}
   <div class="sign"><div>توقيع المستلم</div><div>توقيع المسؤول</div></div>
   <script>window.print()<\/script></body></html>`);
