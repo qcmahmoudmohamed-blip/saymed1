@@ -10301,9 +10301,9 @@ function pkRenderSales(){
   document.getElementById('pk-sal-add').style.display=w?'':'none';
 }
 // ---------- نموذج حركة ----------
-function pkFormEl(back){ return document.getElementById(back==='sales'?'pk-sal-form':'pk-acc-form'); }
+function pkFormEl(back){ return document.getElementById(back==='sales'?'pk-sal-form':back==='cost'?'pk-form2':'pk-acc-form'); }
 function pkAcctForm(r,back){
-  const kinds=back==='sales'?['sale_credit','sale_cash','return']:['receipt','sale_credit','sale_cash','return','opening'];
+  const kinds=back==='sales'?['sale_credit','sale_cash','return']:back==='cost'?['receipt','sale_cash']:['receipt','sale_credit','sale_cash','return','opening'];
   return `<div class="v24-card"><b>${r.id?'تعديل حركة':'حركة جديدة'}</b><input type="hidden" id="pka-id" value="${r.id||''}"><input type="hidden" id="pka-back" value="${back}">${pkCustDL()}
   <div class="form-row"><div class="form-group"><label>التاريخ</label><input type="date" id="pka-date" value="${r.date}"></div><div class="form-group"><label>العميل</label><input id="pka-cust" list="pk-cust-dl" value="${v24Esc(r.customer)}"></div><div class="form-group"><label>النوع</label><select id="pka-kind">${kinds.map(k=>`<option value="${k}" ${k===r.kind?'selected':''}>${PK_KINDS[k]}</option>`).join('')}</select></div><div class="form-group"><label>المبلغ</label><input type="number" id="pka-amt" step="0.01" value="${r.amount}"></div></div>
   <div class="form-row"><div class="form-group"><label>رقم الفاتورة / الإيصال</label><input id="pka-ref" value="${v24Esc(r.ref||'')}"></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pka-note" value="${v24Esc(r.note||'')}"></div></div>
@@ -10311,7 +10311,7 @@ function pkAcctForm(r,back){
 }
 function pkNewAcct(back,kind,cust){ pkFormEl(back).innerHTML=pkAcctForm({date:today(),customer:cust||'',kind:kind||(back==='sales'?'sale_credit':'receipt'),amount:'',ref:'',note:''},back); }
 function pkEditAcct(id,back){ const r=V24D.pkAcct.find(x=>x.id===id); if(r&&v24Can('write')) pkFormEl(back).innerHTML=pkAcctForm(r,back); }
-function pkAfterAcct(back){ if(back==='sales') pkRenderSales(); else pkRenderAccounts(); }
+function pkAfterAcct(back){ if(back==='sales') pkRenderSales(); else if(back==='cost') pkRenderCost(); else pkRenderAccounts(); }
 function pkSaveAcct(){
   if(!v24Can('write')){alert('مفيش صلاحية تعديل');return;}
   const o={date:v24v('pka-date'),customer:v24v('pka-cust').trim(),kind:v24v('pka-kind'),amount:pkN(v24v('pka-amt')),ref:v24v('pka-ref').trim(),note:v24v('pka-note').trim()};
@@ -13477,6 +13477,29 @@ function pkRTPrint(id){
 // قالب «مدير بصفحات محددة»: تعديل على كل الصفحات ما عدا اللي تشيل علامتها (القائمة بتتحسب وقت الضغط)
 const V24_PARTNER_HIDDEN=['dashboard','mold-contrib','annual-report','production','targets','reports','analytics','archive','scrap','costs','financials','fin-pl-monthly','breakeven','own-reclass','owners','pk-prod','pk-pricing','pk-pl','pk-analysis'];
 V24_PRESETS.partner={label:'👔 مدير (بصفحات تختارها)',role:'editor',canDelete:true,get pages(){ const out=[]; Object.values(GROUP_CONFIG).forEach(g=>g.pages.forEach(p=>{ if(p!=='audit'&&p!=='import'&&!V24_PARTNER_HIDDEN.includes(p)) out.push(p); })); return out; }};
+// ===== خزنة الكوفير: قايمة موحدة (وارد + صادر) مع فلتر وتعديل/حذف لكل حركة =====
+(function(){
+  const _rc=pkRenderCost;
+  pkRenderCost=function(){
+    const r=_rc.apply(this,arguments);
+    try{ pkRenderTreasuryUnified(); }catch(e){ console.warn(e); }
+    return r;
+  };
+})();
+function pkRenderTreasuryUnified(){
+  const body=document.getElementById('pk-cost-body'), flt=document.getElementById('pk-cost-filter'); if(!body||!flt) return;
+  const m=v24v('pk-cm')||today().slice(0,7);
+  if(!document.getElementById('pk-cdir')){ flt.insertAdjacentHTML('afterend',`<span id="pk-cflt2"><select id="pk-cdir" onchange="pkRenderCost()" style="padding:6px 10px;margin-right:6px"><option value="all">الوارد والصادر</option><option value="in">الوارد بس</option><option value="out">الصادر بس</option></select><input id="pk-cq" placeholder="بحث..." oninput="pkRenderCost()" style="padding:6px 10px;width:130px;margin-right:6px"></span>`); }
+  const dir=v24v('pk-cdir')||'all', q=(v24v('pk-cq')||'').trim().toLowerCase(), w=v24Can('write'), d=v24Can('delete');
+  const rows=[];
+  V24D.pkLedger.filter(r=>pkInRange(r,m)).forEach(r=>rows.push({date:r.date,id:r.id,src:'led',dir:r.kind==='cost'?'out':'in',type:r.kind==='cost'?'تكلفة':'إيراد',cat:r.category,desc:r.desc,ref:r.ref||'',amt:pkN(r.amount),acc:''}));
+  V24D.pkAcct.filter(a=>(a.kind==='receipt'||a.kind==='sale_cash')&&pkInRange(a,m)).forEach(a=>rows.push({date:a.date,id:a.id,src:'acct',dir:'in',type:a.kind==='receipt'?'تحصيل عميل':'بيع كاش',cat:a.customer,desc:(a.note||'')+(a.saleInvId?' (من فاتورة بيع)':''),ref:a.ref||'',amt:pkN(a.amount),acc:a.account||''}));
+  let list=rows.filter(x=>(dir==='all'||x.dir===dir)&&(!q||[x.cat,x.desc,x.ref,x.type,x.acc].join(' ').toLowerCase().includes(q)));
+  list.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.id-a.id);
+  const tin=list.filter(x=>x.dir==='in').reduce((t,x)=>t+x.amt,0), tout=list.filter(x=>x.dir==='out').reduce((t,x)=>t+x.amt,0);
+  const btn=(x)=>{ const e=x.src==='led'?`pkEditLed(${x.id})`:`pkEditAcct(${x.id},'cost')`, dl=x.src==='led'?`pkDelLed(${x.id})`:`pkDelAcct(${x.id},'cost')`; return (w?`<button class="btn" style="padding:2px 7px;font-size:10px" onclick="${e}">✏️</button> `:'')+(d?`<button class="btn" style="padding:2px 7px;font-size:10px;color:var(--c-danger)" onclick="${dl}">🗑</button>`:''); };
+  body.innerHTML=`<table class="v24-table"><thead><tr><th>التاريخ</th><th>الاتجاه</th><th>النوع</th><th>البند / العميل</th><th>الحساب</th><th>البيان</th><th>المرجع</th><th>وارد</th><th>صادر</th><th></th></tr></thead><tbody>${list.map(x=>`<tr${x.dir==='in'?' style="background:#f3faf4"':''}><td>${v24Esc(x.date)}</td><td><b style="color:${x.dir==='in'?'#1a7f37':'#b26a00'}">${x.dir==='in'?'⬇ وارد':'⬆ صادر'}</b></td><td>${x.type}</td><td>${v24Esc(x.cat||'')}</td><td style="font-size:12px">${v24Esc(x.acc)}</td><td>${v24Esc(x.desc||'')}</td><td>${v24Esc(x.ref)}</td><td>${x.dir==='in'?pkF(x.amt):''}</td><td>${x.dir==='out'?pkF(x.amt):''}</td><td style="white-space:nowrap">${btn(x)}</td></tr>`).join('')||'<tr><td colspan="10" style="text-align:center;color:#888">مفيش حركات</td></tr>'}</tbody><tfoot><tr><th colspan="7">الإجمالي (${list.length} حركة)</th><th>${pkF(tin)}</th><th>${pkF(tout)}</th><th>صافي: ${pkF(tin-tout)}</th></tr></tfoot></table>`;
+}
 // ================= v24 — تركيب الصفحات والتهيئة =================
 (function v24Boot(){
   v24InitLast();
