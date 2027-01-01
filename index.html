@@ -6746,7 +6746,7 @@ function renderBS(f, label){
   const sectionHd=(title)=>`<tr><td colspan="2" style="font-size:11px;font-weight:700;color:var(--c-muted);padding:8px 8px 4px;background:var(--c-bg)">${title}</td></tr>`;
 
   const PK=pkConsolidate(f), X=PK||{cash:0,ar:0,stock:0,ap:0,profit:0};
-  const tca=f.totalCurrentAssets+X.cash+X.ar+X.stock, ta=f.totalAssets+X.cash+X.ar+X.stock, ap=f.accountsPayable+X.ap, tl=f.totalLiabilities+X.ap;
+  const tca=f.totalCurrentAssets+X.cash+X.ar+X.stock, ta=f.totalAssets+X.cash+X.ar+X.stock, ap=f.accountsPayable+X.ap, OL=f.ownLoans||{list:[],total:0}, tl=f.totalLiabilities+X.ap+OL.total;
   const totalEquity = f.paidCapital + f.retainedEarnings + f.netProfit + X.profit;
   const checkFigure = tl + totalEquity;
 
@@ -6792,12 +6792,15 @@ function renderBS(f, label){
             ${(f.apList||[]).map(x=>row('↳ '+x.n,x.b,true,false)).join('')}
             ${PK?row('ذمم دائنة — موردين التعبئة',X.ap,true,false,'var(--c-danger)'):''}
             ${row('إجمالي الخصوم المتداولة',ap,false,true,'var(--c-danger)')}
-            ${sectionHd('ثانياً: الخصوم طويلة الأجل')}
+            ${sectionHd('ثانياً: سلف الملاك — مستحقة للملاك على الشركة')}
+            ${OL.list.map(x=>row('↳ '+x.name+(x.open?' (رصيد أول المدة '+fmt(Math.round(x.open))+')':''),x.bal,true,false,'var(--c-danger)')).join('')}
+            ${row('إجمالي سلف الملاك',OL.total,false,true,'var(--c-danger)')}
+            ${sectionHd('ثالثاً: الخصوم طويلة الأجل')}
             ${f.loansList.map(l=>row(`${l.name||'قرض'} (${l.interestRate||0}%)`,l.remaining||0,true,false,'var(--c-danger)')).join('')}
             ${row('إجمالي القروض',f.totalLoans,false,true,'var(--c-danger)')}
             ${sectionHd('إجمالي الخصوم')}
             ${row('إجمالي الخصوم',tl,false,true,'var(--c-danger)')}
-            ${sectionHd('ثالثاً: حقوق الملكية')}
+            ${sectionHd('رابعاً: حقوق الملكية')}
             ${row('رأس المال المدفوع',f.paidCapital,true,false,'var(--c-success)')}
             ${row('الأرباح المحتجزة (سنوات سابقة)',f.retainedEarnings,true,false,'var(--c-success)')}
             ${row(PK?`صافي ربح / خسارة الفترة — الحقن (استحقاق، من القائمة الشهرية)`:`صافي ربح / خسارة الفترة (استحقاق، من القائمة الشهرية)`,f.netProfit,true,false,f.netProfit>=0?'var(--c-success)':'var(--c-danger)')}
@@ -6871,12 +6874,23 @@ function renderCF(f, label){
         </div>
       </div>
     </div>
+    ${f.ownCF&&f.ownCF.list.length?`<div class="card" style="margin-top:12px">
+      <div class="card-header"><h3>👥 حركات الملاك (تمويل) — كل مالك لوحده</h3></div>
+      <div class="card-body" style="padding:0"><table style="width:100%"><tbody>
+        ${f.ownCF.list.map(o=>`<tr><td colspan="2" style="font-size:12px;font-weight:700;padding:8px 8px 3px;background:var(--c-bg)">${v24Esc(o.name)}</td></tr>`+o.rows.sort((a,b)=>a.dir.localeCompare(b.dir)).map(r=>row(r.cat,r.v,true,false,r.dir==='in'?'var(--c-success)':'var(--c-danger)',r.dir==='out'?'out':undefined)).join('')+row('صافي '+o.name,o.net,false,true,o.net>=0?'var(--c-success)':'var(--c-danger)')).join('')}
+        ${row('إجمالي ما دخل من الملاك',f.ownCF.in,false,true,'var(--c-success)')}
+        ${row('إجمالي ما خرج للملاك',f.ownCF.out,false,true,'var(--c-danger)','out')}
+        ${row('صافي حركة الملاك',f.ownCF.net,false,true,f.ownCF.net>=0?'var(--c-success)':'var(--c-danger)')}
+      </tbody></table>
+      <div style="font-size:11px;color:var(--c-muted);padding:8px 12px">إيداعات الملاك وسلفهم داخلة، وسداد السلف والسحوبات والمسحوبات الشخصية خارجة. المبلغ المجدول كمصاريف إدارية بيظهر في قائمة الدخل كمصروف، وفلوسه هنا جوه سحوبات المالك.</div></div>
+    </div>`:''}
     <div class="card" style="margin-top:12px">
       <div class="card-header"><h3>🏦 أنشطة التمويل وأخرى (من الخزينة)</h3></div>
       <div class="card-body" style="padding:0"><table style="width:100%"><tbody>
-        ${Object.entries(f.finInRows||{}).map(([k,v])=>row(k,v,true,false,'var(--c-success)')).join('')}
-        ${Object.entries(f.finOutRows||{}).map(([k,v])=>row(k,v,true,false,'var(--c-danger)','out')).join('')}
-        ${row('صافي التمويل وأخرى',(f.finIn||0)-(f.finOut||0),false,true,((f.finIn||0)-(f.finOut||0))>=0?'var(--c-success)':'var(--c-danger)')}
+        ${Object.entries(f.finInRows2||f.finInRows||{}).map(([k,v])=>row(k,v,true,false,'var(--c-success)')).join('')}
+        ${Object.entries(f.finOutRows2||f.finOutRows||{}).map(([k,v])=>row(k,v,true,false,'var(--c-danger)','out')).join('')}
+        ${row('صافي التمويل وأخرى (من غير الملاك)',(f.finIn||0)-(f.finOut||0)-(f.ownCF?f.ownCF.net:0),false,true,((f.finIn||0)-(f.finOut||0)-(f.ownCF?f.ownCF.net:0))>=0?'var(--c-success)':'var(--c-danger)')}
+        ${f.ownCF&&f.ownCF.list.length?row('صافي حركة الملاك (من الجدول أعلاه)',f.ownCF.net,false,true,f.ownCF.net>=0?'var(--c-success)':'var(--c-danger)'):''}
         ${row('تسوية: الإيجار والرواتب والكهرباء (المقدّر في قائمة التكاليف ناقص الفعلي المدفوع من الخزينة)',f.estAdj||0,true,false,'inherit')}
         ${(f.priorOut||0)>0?Object.entries(f.priorRows||{}).map(([k,v])=>row('سداد: '+k+' (التزام من سنة سابقة — مش مصروف الفترة)',v,true,false,'var(--c-danger)','out')).join('')+row('إجمالي سداد مستحقات سنوات سابقة',-(f.priorOut||0),false,true,'var(--c-danger)'):''}
         ${row('صافي حركة الخزينة في الفترة (يطابق صفحة الخزينة)',f.totalCashMove,false,true,f.totalCashMove>=0?'var(--c-success)':'var(--c-danger)',true)}
@@ -9856,6 +9870,41 @@ function v24CostResetOv(){
   };
 })();
 
+
+// ===== الملاك في القوائم المالية: حركاتهم كلها في التدفق النقدي + سلفهم التزام على الشركة في الميزانية =====
+function v24OwnCats(){ return (typeof V24_OWNER_CATS!=='undefined'?V24_OWNER_CATS:[]).concat(['تسوية حصة شريك سابق','سداد حصة شريك']); }
+function v24OwnLoanBalances(year,months){
+  const ids=(months||[]).map(m=>MONTHS_AR.indexOf(m)).filter(i=>i>=0); if(!ids.length) return {list:[],total:0};
+  const cut=String(year)+'-'+String(Math.max(...ids)+1).padStart(2,'0')+'-31'; const by={}, nm={};
+  const zero=(v24Cfg('ownLoanZero',null)||['احمد يوسف','احمد ابو عبده']).map(v24Nz);
+  const key=n=>v24Nz(n||'بدون اسم');
+  const get=n=>{ const k=key(n); if(!(k in by)){ by[k]={open:v24OB('owner',n),loan:0,repay:0}; nm[k]=n||'بدون اسم'; } return by[k]; };
+  (treasury||[]).forEach(t=>{ if(!t.date||t.date>cut) return; const a=Number(t.amount)||0;
+    if(t.type==='in'&&t.category==='سلفة / تمويل من مالك') get(t.party).loan+=a;
+    else if(t.type==='out'&&t.category==='سداد سلفة / تمويل لمالك') get(t.party).repay+=a; });
+  Object.keys(v24Cfg('openBal',{}).owner||{}).forEach(n=>get(n));
+  const list=Object.keys(by).map(k=>{ const o=by[k]; return {name:nm[k],open:o.open,loan:o.loan,repay:o.repay,bal:Math.round((o.open+o.loan-o.repay)*100)/100}; }).filter(x=>zero.indexOf(v24Nz(x.name))<0&&(Math.abs(x.bal)>0.5||x.loan||x.repay)).sort((a,b)=>b.bal-a.bal);
+  return {list,total:list.reduce((t,x)=>t+x.bal,0)};
+}
+(function(){
+  const _cfo=calcFinancials;
+  calcFinancials=function(){
+    const f=_cfo.apply(this,arguments); const {year,months}=f;
+    try{
+      const cats=new Set(v24OwnCats()); const inP=t=>t&&t.date&&finDateInPeriod(t.date,year,months);
+      const by={}; let tin=0,tout=0;
+      (treasury||[]).forEach(t=>{ if(!inP(t)||!cats.has(t.category)) return; if(t.type==='out'&&t.priorYear) return;
+        const a=Number(t.amount)||0, k=v24Nz(t.party||'بدون اسم'); const o=by[k]||(by[k]={name:t.party||'بدون اسم',rows:{},in:0,out:0});
+        const dir=t.type==='in'?'in':'out'; const rk=dir+'|'+(t.category||''); o.rows[rk]=(o.rows[rk]||0)+a; o[dir]+=a; if(dir==='in') tin+=a; else tout+=a; });
+      const list=Object.values(by).map(o=>({name:o.name,in:o.in,out:o.out,net:o.in-o.out,rows:Object.entries(o.rows).map(([k,v])=>({dir:k.split('|')[0],cat:k.split('|')[1],v}))})).sort((a,b)=>a.net-b.net);
+      f.ownCF={list,in:tin,out:tout,net:tin-tout};
+      f.finInRows2=Object.fromEntries(Object.entries(f.finInRows||{}).filter(([k])=>!cats.has(k)));
+      f.finOutRows2=Object.fromEntries(Object.entries(f.finOutRows||{}).filter(([k])=>!cats.has(k)));
+      f.ownLoans=v24OwnLoanBalances(year,months);
+    }catch(e){ console.warn('owners fin',e); }
+    return f;
+  };
+})();
 // ===== قائمة الأرباح والخسائر الشهرية = المرجع لكل القوائم المالية =====
 // صافي ربح الفترة (للميزانية وحقوق الملكية) = الاستحقاق من القائمة الشهرية دايمًا. قائمة الدخل والمؤشرات بتمشي على الأساس المختار (استحقاق / نقدي).
 (function(){
@@ -13011,6 +13060,16 @@ function v24OwnUndo(){
 // أساس الاستحقاق: الإيراد = فواتير البيع. الخامات = فواتير الشراء المرتبطة بخامة (لو مفيش، من الإنتاج × أسعار الخامات) + مشتريات أخرى + كهرباء.
 // الأساس النقدي: الإيراد = تحصيلات العملاء، والموردين = سندات الدفع الفعلية، والمصاريف الثابتة/الكهرباء/الفوائد زي قائمة التدفق (استحقاق).
 const FIN_PL_COMPANY='سايمد بلاست';
+// ===== إعانة الإدارة: جدول شهري ثابت بيدخل قوائم الدخل (استحقاق ونقدي) من غير ما يعتمد على تصنيف حركات الخزينة =====
+const V24_AID_DEFAULT=[
+  {name:'احمد ابو عبده',from:'2026-01',to:'2026-01',amt:5000},{name:'احمد ابو عبده',from:'2026-02',to:'',amt:7000},
+  {name:'محمود يوسف',from:'2026-01',to:'',amt:3000},
+  {name:'احمد عادل',from:'2026-06',to:'2026-12',amt:3000}];
+function v24AidNz(x){ return String(x||'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').trim(); }
+function v24AidLabel(){ return String(v24Cfg('mgmtAidLabel','مصاريف إدارية (الملاك)')||'').trim()||'مصاريف إدارية (الملاك)'; }
+function v24AidRules(){ const c=v24Cfg('mgmtAid',null); return Array.isArray(c)?c:V24_AID_DEFAULT; }
+function v24AidAmount(rules,name,m){ return rules.reduce((t,r)=>t+((v24AidNz(r.name)===v24AidNz(name)&&r.from&&m>=r.from&&(!r.to||m<=r.to))?(+r.amt||0):0),0); }
+function v24AidNames(){ return [...new Set(v24AidRules().map(r=>v24AidNz(r.name)).filter(Boolean))]; }
 function finPlCompute(from,to,basis){
   const ms=pkPlMonths(from,to), n=ms.length, ix={}; ms.forEach((m,i)=>{ ix[m]=i; });
   const Z=()=>Array(n).fill(0), put=(a,d,v)=>{ const i=ix[String(d||'').slice(0,7)]; if(i!==undefined) a[i]+=(+v||0); };
@@ -13038,10 +13097,13 @@ function finPlCompute(from,to,basis){
   addL(supL,'الكهرباء',elec);
   // مصاريف التوزيع والتشغيل
   const hand=Z(); if(accr){ sales.forEach(s=>put(hand,s.date,s.handling)); handlingExpenses.forEach(h=>put(hand,h.date,h.total)); } else treasury.forEach(t=>{ if(t.type==='out'&&t.category==='ناولون / نقل') put(hand,t.date,t.amount); });
-  const maint=Z(), adm=Z(); treasury.forEach(t=>{ if(t.type!=='out') return; if(t.category===V24_MAINT_CAT) put(maint,t.date,t.amount); else if(t.category==='مصاريف إدارية') put(adm,t.date,t.amount); });
+  const aidNames=v24AidNames(), aidR=v24AidRules();
+  const maint=Z(), adm=Z(); treasury.forEach(t=>{ if(t.type!=='out') return; if(t.category===V24_MAINT_CAT) put(maint,t.date,t.amount); else if(t.category==='مصاريف إدارية'&&!aidNames.includes(v24AidNz(t.party||''))) put(adm,t.date,t.amount); });
   const opx=[]; addL(opx,accr?'مصاريف التوزيع (الناولون)':'مصاريف التوزيع (الناولون المدفوع)',hand);
   Object.keys(fixedCosts).forEach(item=>addL(opx,item,ms.map((_,i)=>getFixedCostValue(item,yr(i),mn(i)))));
-  addL(opx,'صيانة',maint); addL(opx,'مرتبات الإدارة (من الخزينة)',adm);
+  addL(opx,'صيانة',maint);
+  addL(opx,v24AidLabel(),ms.map(m=>[...new Set(aidR.map(r=>v24AidNz(r.name)).filter(Boolean))].reduce((t,nm)=>t+v24AidAmount(aidR,nm,m),0)));
+  addL(opx,'مرتبات الإدارة (من الخزينة)',adm);
   if(accr){ addL(opx,'إهلاك الأصول (نسبة سنوية)',Z().map(()=>calcAnnualDepreciation()/12)); const sd=Z(); production.forEach(p=>put(sd,p.date,calcShotDepRecord(p))); addL(opx,'إهلاك الماكينات والاسطمبات (بالحقنة)',sd);
     // إهلاك التأسيس (كابلات كهرباء وتجهيزات): قسط ثابت من شهر حركة الخزينة «تأسيس» على مدة العقد (افتراضي 36 شهر)
     const sdu=Z(), SL=Math.max(1,Number(v24Cfg('setupDepMonths',36))||36);
@@ -13091,6 +13153,26 @@ function finPlTable(R,edit){
   }).join('');
   return `<table class="v24-table"><thead><tr><th style="min-width:240px">البند</th>${R.ms.map(m=>`<th>${m}</th>`).join('')}<th>الإجمالي</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
+function finAidRender(){
+  const el=document.getElementById('finpl-aid'); if(!el) return;
+  const rules=v24AidRules(), w=v24Can('write'), dis=w?'':'disabled';
+  const tot=(()=>{ const y=(document.getElementById('finpl-from')||{}).value||today().slice(0,4); const Y=y.slice(0,4); const ms=Array.from({length:12},(_,i)=>Y+'-'+String(i+1).padStart(2,'0')); const by={}; v24AidNames().forEach(n=>{ by[n]=ms.reduce((t,m)=>t+v24AidAmount(rules,n,m),0); }); return {Y,by}; })();
+  el.innerHTML=`<div class="v24-card" style="margin-bottom:10px"><b>💼 ${v24Esc(v24AidLabel())} (شهريًا)</b> <span style="font-size:12px">اسم البند في القائمة: <input id="aid-label" value="${v24Esc(v24AidLabel())}" ${dis} style="width:170px"></span><div style="font-size:12px;color:#666;margin:4px 0 8px">بتدخل قائمة الدخل كمصروف إداري (استحقاق ونقدي). والفلوس نفسها بتظهر في التدفق النقدي ضمن حركات كل مالك وفي القوائم المالية، لكل اسم من الشهر للشهر بمبلغ شهري. سيب «إلى شهر» فاضي لو مستمرة. الملاك اللي مش هنا مش بيتحسبوا مصاريف إدارة. حركات الخزينة لنفس الأسماء تحت «مصاريف إدارية» مش بتتحسب تاني.</div>
+  <div style="overflow:auto"><table class="v24-table"><thead><tr><th>الاسم</th><th>من شهر</th><th>إلى شهر (اختياري)</th><th>مبلغ شهري</th><th></th></tr></thead><tbody>${rules.map((r,i)=>`<tr><td><input class="aid-n" value="${v24Esc(r.name)}" ${dis} style="width:150px"></td><td><input class="aid-f" type="month" value="${v24Esc(r.from)}" ${dis}></td><td><input class="aid-t" type="month" value="${v24Esc(r.to||'')}" ${dis}></td><td><input class="aid-a" type="number" step="1" value="${r.amt}" ${dis} style="width:100px"></td><td>${w?`<button class="btn" style="padding:2px 7px;font-size:10px" onclick="finAidDel(${i})">🗑</button>`:''}</td></tr>`).join('')}</tbody></table></div>
+  ${w?`<div style="margin-top:8px"><button class="btn" onclick="finAidAdd()">➕ سطر</button> <button class="btn btn-primary" onclick="finAidSave()">💾 حفظ</button> <button class="btn" onclick="finAidReset()">↩️ الافتراضي</button></div>`:''}
+  <div style="font-size:12px;margin-top:8px">إجمالي سنة ${tot.Y}: ${Object.entries(tot.by).map(([n,v])=>v24Esc(n)+' '+pkF(v)).join(' — ')} = <b>${pkF(Object.values(tot.by).reduce((a,b)=>a+b,0))}</b></div></div>`;
+}
+function finAidRead(){ const out=[]; document.querySelectorAll('#finpl-aid tbody tr').forEach(tr=>{ const n=tr.querySelector('.aid-n').value.trim(), f=tr.querySelector('.aid-f').value, t=tr.querySelector('.aid-t').value, a=+tr.querySelector('.aid-a').value||0; if(n||f||a) out.push({name:n,from:f,to:t,amt:a}); }); return out; }
+function finAidSave(){
+  if(!v24Can('write')){ alert('مفيش صلاحية تعديل'); return; }
+  const rs=finAidRead(); const bad=rs.find(r=>!r.name||!r.from||!(r.amt>0)||(r.to&&r.to<r.from));
+  if(bad){ alert('كل سطر لازم يكون فيه الاسم وشهر البداية ومبلغ أكبر من صفر، وشهر النهاية مايكونش قبل البداية'); return; }
+  v24SetCfg('mgmtAid',rs); const lb=(document.getElementById('aid-label')||{}).value; if(lb!==undefined) v24SetCfg('mgmtAidLabel',lb.trim()||'مصاريف إدارية (الملاك)'); finRenderPL();
+}
+function finAidAdd(){ const lb=(document.getElementById('aid-label')||{}).value; if(lb!==undefined) v24SetCfg('mgmtAidLabel',lb.trim()||'مصاريف إدارية (الملاك)'); const rs=finAidRead(); rs.push({name:'',from:today().slice(0,7),to:'',amt:0}); v24SetCfg('mgmtAid',rs); finAidRender(); }
+function finAidDel(i){ const rs=finAidRead(); rs.splice(i,1); v24SetCfg('mgmtAid',rs); finRenderPL(); }
+function finAidReset(){ if(!confirm('ترجع للجدول الافتراضي (أبو عبده 5000 يناير و7000 بعده، محمود 3000، عادل 3000 من 6 لحد 12/2026)؟')) return; v24SetCfg('mgmtAid',null); finRenderPL(); }
+(function(){ const _f=finRenderPL; finRenderPL=function(){ const k=document.getElementById('finpl-kpis'); if(k&&!document.getElementById('finpl-aid')) k.insertAdjacentHTML('beforebegin','<div id="finpl-aid"></div>'); try{ finAidRender(); }catch(e){ console.warn(e); } return _f.apply(this,arguments); }; })();
 function finPlGet(){
   const yr=today().slice(0,4); const f=document.getElementById('finpl-from'), t=document.getElementById('finpl-to'), b=document.getElementById('finpl-basis');
   let from=(f&&f.value)||yr+'-01', to=(t&&t.value)||today().slice(0,7); if(from>to){ const x=from; from=to; to=x; }
